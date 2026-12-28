@@ -95,6 +95,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.zIndex
 import dev.latch.browser.browser.Browser
 import dev.latch.browser.data.Prefs
 import dev.latch.browser.data.Space
@@ -272,9 +273,9 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         }
                         previousIds = ids
                     }
-                    // App-switcher deck: tall, phone-shaped cards with small gaps and their neighbours peeking
-                    // from either side. A fling can cross any number of tabs before snapping.
-                    val cardWidth = minOf(screenW * 0.66f, 420f).coerceAtLeast(190f)
+                    // Stacked card deck: shorter phone-shaped cards overlap and tuck behind the focused card,
+                    // with their outer edges peeking from both sides. A fling can cross any number of tabs.
+                    val cardWidth = minOf(screenW * 0.72f, 420f).coerceAtLeast(200f)
                     val sidePad = ((screenW - cardWidth) / 2f).coerceAtLeast(0f)
                     val fling = PagerDefaults.flingBehavior(
                         state = pager,
@@ -284,7 +285,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         state = pager,
                         pageSize = PageSize.Fixed(cardWidth.dp),
                         contentPadding = PaddingValues(horizontal = sidePad.dp),
-                        pageSpacing = 8.dp,
+                        pageSpacing = (-cardWidth * 0.22f).dp,
                         flingBehavior = fling,
                         modifier = Modifier.fillMaxSize(),
                         key = { list[it].id },
@@ -293,12 +294,14 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         Box(
                             // The swipe position is read in the layer, not in composition: swiping only redraws the
                             // cards instead of recomposing every one of them on every frame.
-                            Modifier.fillMaxSize().graphicsLayer {
-                                val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                                val s = 1f - 0.10f * offset
-                                scaleX = s; scaleY = s; alpha = 1f - 0.15f * offset
-                                translationY = 12.dp.toPx() * offset
-                            },
+                            Modifier.fillMaxSize()
+                                .zIndex(if (page == pager.currentPage) 1f else 0f)
+                                .graphicsLayer {
+                                    val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                                    val s = 1f - 0.08f * offset
+                                    scaleX = s; scaleY = s; alpha = 1f - 0.20f * offset
+                                    translationY = 8.dp.toPx() * offset
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             // The incoming card (the next tab after a close) fades and scales in instead of
@@ -306,11 +309,10 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = true,
                                 enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.92f),
-                                modifier = Modifier.fillMaxSize(),
                             ) {
                                 TabCard(
                                     t, compact = false,
-                                    modifier = Modifier.fillMaxSize().padding(vertical = 2.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                                     onOpen = { Browser.select(t, wake = false); onClose() },
                                     onCloseTab = { Browser.close(t, wake = false) },
                                     space = spaceOf(t),
@@ -686,7 +688,7 @@ private fun TabCard(
             if (compact) IconButton(onClick = onCloseTab, modifier = Modifier.size(44.dp)) { MIcon(Sym.Close, "Close tab", Modifier.size(18.dp), tint = cs.onSurfaceVariant) }
         }
         val shape = RoundedCornerShape(latchCorner(if (compact) 20.dp else 28.dp))
-        Box(if (compact) Modifier.fillMaxWidth().aspectRatio(0.72f) else Modifier.fillMaxWidth().weight(1f)) {
+        Box(if (compact) Modifier.fillMaxWidth().aspectRatio(0.72f) else Modifier.fillMaxWidth().aspectRatio(0.64f)) {
         Surface(
             onClick = onOpen, shape = shape, color = cs.surfaceContainerHigh,
             // The grid keeps a focus outline; carousel cards rely on scale and shadow like an app switcher.
