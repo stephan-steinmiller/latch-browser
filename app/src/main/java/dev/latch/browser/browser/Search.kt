@@ -7,7 +7,9 @@ import java.net.URLEncoder
 object Search {
     data class EngineDef(val id: String, val name: String, val template: String)
 
-    val engines = listOf(
+    const val CUSTOM_ID = "custom"
+
+    val presets = listOf(
         EngineDef("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s"),
         EngineDef("google", "Google", "https://www.google.com/search?q=%s"),
         EngineDef("brave", "Brave Search", "https://search.brave.com/search?q=%s"),
@@ -19,7 +21,32 @@ object Search {
         EngineDef("wikipedia", "Wikipedia", "https://en.wikipedia.org/wiki/Special:Search?search=%s"),
     )
 
-    val engine get() = engines.firstOrNull { it.id == Prefs.searchEngine } ?: engines[0]
+    /** Accepts the usual placeholders for the query, normalising everything to %s. */
+    fun normalizeTemplate(raw: String): String {
+        var t = raw.trim()
+        for (p in listOf("{query}", "{searchTerms}", "{searchTerm}")) t = t.replace(p, "%s")
+        return t
+    }
+
+    /** A usable custom engine URL: http(s) and with a placeholder where the query goes. */
+    fun validTemplate(raw: String): Boolean {
+        val t = normalizeTemplate(raw)
+        if (!t.contains("%s")) return false
+        val probe = t.replace("%s", "test")
+        val u = runCatching { android.net.Uri.parse(probe) }.getOrNull() ?: return false
+        return (u.scheme.equals("http", true) || u.scheme.equals("https", true)) && !u.host.isNullOrBlank()
+    }
+
+    fun customEngine(): EngineDef? {
+        val t = normalizeTemplate(Prefs.customSearchUrl)
+        if (!validTemplate(t)) return null
+        return EngineDef(CUSTOM_ID, Prefs.customSearchName.trim().ifBlank { "Custom" }, t)
+    }
+
+    /** Built-in engines followed by the user's own engine, when one is set up. */
+    val engines: List<EngineDef> get() = presets + listOfNotNull(customEngine())
+
+    val engine: EngineDef get() = engines.firstOrNull { it.id == Prefs.searchEngine } ?: presets[0]
 
     fun searchUrl(q: String) = engine.template.replace("%s", URLEncoder.encode(q, "UTF-8"))
 
@@ -62,8 +89,14 @@ object Search {
     /** If url is a search results page of the current engine, returns the query. */
     fun queryOf(url: String): String? = runCatching {
         val u = android.net.Uri.parse(url)
-        val prefix = engine.template.substringBefore("%s").substringBefore("?")
+        val template = engine.template
+        val prefix = template.substringBefore("%s").substringBefore("?")
         if (!url.startsWith(prefix)) return null
-        u.getQueryParameter("q") ?: u.getQueryParameter("search")
+        // Custom engines can call their query parameter anything; read the name straight from the template.
+        val named = Regex("[?&]([A-Za-z0-9_.-]+)=%s").find(template)?.groupValues?.getOrNull(1)
+        named?.let { u.getQueryParameter(it) }
+            ?: u.getQueryParameter("q")
+            ?: u.getQueryParameter("search")
+            ?: u.getQueryParameter("query")
     }.getOrNull()
 }

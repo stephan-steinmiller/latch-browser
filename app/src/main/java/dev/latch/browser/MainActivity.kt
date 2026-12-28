@@ -34,6 +34,7 @@ import dev.latch.browser.browser.Host
 import dev.latch.browser.browser.Notifier
 import dev.latch.browser.browser.PwaManifest
 import dev.latch.browser.browser.Req
+import dev.latch.browser.browser.SiteIcons
 import dev.latch.browser.browser.Tab
 import dev.latch.browser.browser.Pwas
 import dev.latch.browser.data.HistoryStore
@@ -212,6 +213,7 @@ class MainActivity : ComponentActivity(), Host {
         Engine.ensureAdBlocker(this)
         if (Prefs.appLock) locked = true
         applyRecentsPrivacy()
+        updateLaunchSource(intent)
         // Fire mode: a fresh start (not a re-creation of a running Latch) erases everything that isn't fireproofed.
         if (Prefs.forget && savedInstanceState == null) Fire.burn()
         // Opened with a link: don't flash the search sheet (which also offers the clipboard) while fire mode
@@ -343,7 +345,22 @@ class MainActivity : ComponentActivity(), Host {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        updateLaunchSource(intent)
         Fire.whenReady { handleIntent(intent) }
+    }
+
+    /**
+     * True when the browser was opened by another app (a link, share or search), rather than from its own
+     * launcher icon. Back at the browser's root then has to leave Latch and hand control back to that app:
+     * moving the whole task to the back (what launcher launches use) strands the caller's task behind the
+     * Home screen, and reopening the caller brought this browser straight back.
+     */
+    var openedFromOtherApp = false
+        private set
+
+    private fun updateLaunchSource(i: Intent?) {
+        val a = i?.action
+        openedFromOtherApp = a in LINK_ACTIONS || a in SEARCH_ACTIONS
     }
 
     private fun handleIntent(i: Intent?) {
@@ -592,10 +609,15 @@ class MainActivity : ComponentActivity(), Host {
     fun installPwa(t: Tab) {
         val base = t.pwaBase ?: t.url
         val draft = t.pwaManifest?.let { PwaManifest.parse(base, it) }
-        if (draft == null) { addToHomeScreen(t.url, t.displayTitle); return }
+        if (draft == null) { addToHomeScreen(t.url, t.displayTitle, t.favicon); return }
         Pwas.byStartUrl(draft.startUrl)?.let { existing ->
-            snack("${existing.name} is already installed")
-            Pwas.launch(this, existing)
+            // Already installed: put its shortcut back on the home screen (with a freshly fetched icon) instead
+            // of leaving no way to recover a shortcut the user removed.
+            snack("${existing.name} is already installed · adding its home screen shortcut")
+            Pwas.install(this, draft, fallbackIconUrl = t.favicon) { pwa, err ->
+                if (err != null) snack("Couldn't add ${pwa?.name ?: draft.name} to your home screen: ${err.message ?: "unknown error"}")
+                else snack("${pwa?.name ?: draft.name} added to your home screen")
+            }
             return
         }
         Browser.push(Req.Confirm(
@@ -603,24 +625,31 @@ class MainActivity : ComponentActivity(), Host {
             "Adds ${draft.name} to your home screen as its own app. It opens without browser tabs, keeps its own back history, and uses the site's icon and colours.",
             "Install",
         ) {
-            Pwas.install(this, draft) { pwa, err ->
-                if (err != null) snack("Couldn't install ${draft.name}: ${err.message ?: "unknown error"}")
+            Pwas.install(this, draft, fallbackIconUrl = t.favicon) { pwa, err ->
+                if (err != null) snack("Couldn't add ${pwa?.name ?: draft.name} to your home screen: ${err.message ?: "unknown error"}")
                 else snack("${pwa?.name ?: draft.name} added to your home screen")
             }
         })
     }
 
-    fun addToHomeScreen(url: String, title: String) {
-        val sm = getSystemService(android.content.pm.ShortcutManager::class.java)
-        if (sm?.isRequestPinShortcutSupported != true) { snack("Your launcher doesn't support shortcuts"); return }
-        val label = title.takeUnless { it.isBlank() || it.equals("null", true) }
-            ?: runCatching { Uri.parse(url).host }.getOrNull()?.removePrefix("www.") ?: "Link"
-        val info = android.content.pm.ShortcutInfo.Builder(this, "site-" + url.hashCode())
-            .setShortLabel(label.take(24))
-            .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher))
-            .setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(url)))
-            .build()
-        sm.requestPinShortcut(info, null)
+    fun addToHomeScreen(url: String, title: String, iconUrl: String? = null) {
+        val fallbackLabel = runCatching { Uri.parse(url).host }.getOrNull()?.removePrefix("www.") ?: "Link"
+        val label = title.takeUnless { it.isBlank() || it.equals("null", true) } ?: fallbackLabel
+        val host = runCatching { Uri.parse(url).host }.getOrNull() ?: ""
+        val ctx = applicationContext
+        // Fetch the site's own icon off the main thread; fall back to its initial, never Latch's icon.
+        SiteIcons.iconAsync(iconUrl, host, 192) { bitmap ->
+            val iconBitmap = bitmap ?: SiteIcons.monogram(fallbackLabel, SiteIcons.colorFor(host.ifBlank { label }))
+            val intent = SiteIcons.siteShortcutIntent(ctx, url)
+            val shortcut = androidx.core.content.pm.ShortcutInfoCompat.Builder(ctx, SiteIcons.siteShortcutId(url))
+                .setShortLabel(label.take(24))
+                .setLongLabel(label.take(48))
+                .setIcon(androidx.core.graphics.drawable.IconCompat.createWithBitmap(iconBitmap))
+                .setIntent(intent)
+                .setLongLived(true)
+                .build()
+            if (!SiteIcons.pinShortcut(ctx, shortcut, intent, iconBitmap)) snack("Your launcher doesn't support shortcuts")
+        }
     }
 
     fun openDownloadsFolder() {

@@ -71,11 +71,15 @@ fun BottomBar(
     onSwipe: (Int) -> Unit,
     hidden: () -> Float = { 0f },
     onBarHeight: (Int) -> Unit = {},
+    onSwipeUp: () -> Unit = onMenu,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     val private = tab?.private == true
     val solid = if (private) cs.tertiaryContainer else cs.surfaceContainer
+    // The bar's callbacks are read at gesture time, so a changed setting takes effect without restarting the gesture.
+    val swipeUpAction by androidx.compose.runtime.rememberUpdatedState(onSwipeUp)
+    val menuAction by androidx.compose.runtime.rememberUpdatedState(onMenu)
     // Below 100% the bar shows the accent tint through it (the page sits behind a solid window here,
     // so blending toward the accent is what makes the slider visible and useful).
     val target = solid.copy(alpha = Prefs.barOpacity.coerceIn(0.45f, 1f)).compositeOver(cs.primaryContainer)
@@ -87,12 +91,14 @@ fun BottomBar(
             // recomposing its buttons and progress indicator for every intermediate color.
             .drawBehind { drawRect(bg.value) }
             .pointerInput(Unit) {
+                val upDistance = 48.dp.toPx()
+                val sideDistance = 72.dp.toPx()
                 var dx = 0f; var dy = 0f
                 detectDragGestures(
                     onDragStart = { dx = 0f; dy = 0f },
                     onDragEnd = {
-                        if (dy < -60 && abs(dy) > abs(dx)) onMenu()
-                        else if (abs(dx) > 110 && abs(dx) > abs(dy)) onSwipe(if (dx < 0) 1 else -1)
+                        if (dy < -upDistance && abs(dy) > abs(dx)) swipeUpAction()
+                        else if (abs(dx) > sideDistance && abs(dx) > abs(dy)) onSwipe(if (dx < 0) 1 else -1)
                     },
                 ) { change, drag -> change.consume(); dx += drag.x; dy += drag.y }
             }
@@ -124,20 +130,20 @@ fun BottomBar(
             }
         }
         Row(
-            Modifier.fillMaxWidth().height(82.dp).padding(horizontal = 24.dp),
+            Modifier.fillMaxWidth().height(LatchBarHeight).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             // Tabs button: tap for the switcher, long-press to close, swipe sideways to flick through tabs
-            // (one tab per ~44dp of travel, with a haptic tick, the icon following the finger).
+            // (one tab per ~36dp of travel, with a haptic tick, the icon following the finger).
             val haptics = LocalHapticFeedback.current
             val nudge = remember { Animatable(0f) }
             val scope = rememberCoroutineScope()
             Box(
                 Modifier
-                    .size(60.dp)
+                    .size(48.dp)
                     .pointerInput(Unit) {
-                        val step = 44.dp.toPx()
+                        val step = 36.dp.toPx()
                         var acc = 0f
                         detectHorizontalDragGestures(
                             onDragStart = { acc = 0f },
@@ -172,17 +178,17 @@ fun BottomBar(
 
             Box(
                 Modifier
-                    .width(118.dp).height(58.dp)
+                    .width(96.dp).height(48.dp)
                     .clip(CircleShape)
                     .background(if (private) cs.tertiary else cs.surfaceContainerHighest)
                     .combinedClickable(onClickLabel = "New tab", onLongClickLabel = "New private tab", onClick = onNew, onLongClick = onNewLong),
                 contentAlignment = Alignment.Center,
-            ) { MIcon(Sym.Add, "New tab", Modifier.size(34.dp), tint = if (private) cs.onTertiary else cs.onSurface) }
+            ) { MIcon(Sym.Add, "New tab", Modifier.size(26.dp), tint = if (private) cs.onTertiary else cs.onSurface) }
 
             Box(
-                Modifier.size(60.dp).clip(CircleShape).combinedClickable(onClick = onMenu),
+                Modifier.size(48.dp).clip(CircleShape).combinedClickable(onClick = { menuAction() }),
                 contentAlignment = Alignment.Center,
-            ) { MIcon(Sym.KeyboardArrowUp, "Menu", Modifier.size(36.dp), tint = if (private) cs.onTertiaryContainer else cs.onSurface) }
+            ) { MIcon(Sym.KeyboardArrowUp, "Menu", Modifier.size(28.dp), tint = if (private) cs.onTertiaryContainer else cs.onSurfaceVariant) }
         }
        }
        }

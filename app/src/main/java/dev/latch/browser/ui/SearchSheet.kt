@@ -146,8 +146,8 @@ fun SearchSheetContent(
     }
 
     // ---- Search pill: field · mic · private toggle
-    Surface(shape = CircleShape, color = if (private) cs.tertiaryContainer else cs.surfaceContainerHighest, modifier = Modifier.fillMaxWidth().height(76.dp)) {
-        Row(Modifier.padding(start = 28.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Surface(shape = CircleShape, color = if (private) cs.tertiaryContainer else cs.surfaceContainerHighest, modifier = Modifier.fillMaxWidth().height(60.dp)) {
+        Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 if (value.text.isEmpty()) Text(
                     if (private) "Search privately…" else "Search…",
@@ -171,9 +171,9 @@ fun SearchSheetContent(
                 ) }
             }
             if (value.text.isNotEmpty()) IconButton(onClick = { value = TextFieldValue("") }) { MIcon(Sym.Close, "Clear") }
-            IconButton(onClick = { activity.voice { go(it) } }) { MIcon(Sym.Mic, "Voice search", Modifier.size(28.dp), tint = cs.onSurfaceVariant) }
+            IconButton(onClick = { activity.voice { go(it) } }) { MIcon(Sym.Mic, "Voice search", Modifier.size(24.dp), tint = cs.onSurfaceVariant) }
             androidx.compose.material3.IconToggleButton(checked = private, onCheckedChange = { private = it }) {
-                MIcon(Sym.VisibilityOff, "Private", Modifier.size(26.dp), tint = if (private) cs.onTertiaryContainer else cs.onSurfaceVariant)
+                MIcon(Sym.VisibilityOff, "Private", Modifier.size(22.dp), tint = if (private) cs.onTertiaryContainer else cs.onSurfaceVariant)
             }
         }
     }
@@ -187,21 +187,21 @@ fun SearchSheetContent(
                 if (known.isNotEmpty()) go(known) else scope.launch { readClip()?.let { go(it) } ?: run { clip = null } }
             })
         }
-        Text("Pinned".t, style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, top = 26.dp, bottom = 14.dp))
+        Text("Pinned".t, style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, top = 18.dp, bottom = 10.dp))
         if (Prefs.pins.isEmpty()) {
             Text("Pin sites from the menu to see them here.".t, color = cs.onSurfaceVariant, modifier = Modifier.padding(6.dp))
         } else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 8.dp)) {
             items(Prefs.pins, key = { it.url }) { pin ->
                 val host = android.net.Uri.parse(pin.url).host?.removePrefix("www.") ?: pin.url
                 Surface(
-                    shape = RoundedCornerShape(latchCorner(20.dp)), color = cs.surfaceContainerHighest,
-                    modifier = Modifier.size(width = 136.dp, height = 84.dp).combinedClickable(
+                    shape = RoundedCornerShape(latchCorner(18.dp)), color = cs.surfaceContainerHighest,
+                    modifier = Modifier.size(width = 116.dp, height = 72.dp).combinedClickable(
                         onClick = { go(pin.url) },
                         onLongClick = { Prefs.removePin(pin); Browser.host?.snack("Unpinned ${pin.title}") },
                     ),
                 ) {
-                    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.SpaceBetween) {
-                        Favicon(Net.faviconFor(host), host, 28.dp, container = cs.surfaceContainerLow)
+                    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                        Favicon(Net.faviconFor(host), host, 24.dp, container = cs.surfaceContainerLow)
                         Text(pin.title, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -257,10 +257,10 @@ private fun SuggestionRow(
         Modifier.fillMaxWidth().clip24().clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(44.dp).background(cs.surfaceContainerHigh, RoundedCornerShape(latchCorner(12.dp))), contentAlignment = Alignment.Center) {
-            MIcon(icon, null, tint = cs.onSurfaceVariant)
+        Box(Modifier.size(36.dp).background(cs.surfaceContainerHigh, RoundedCornerShape(latchCorner(10.dp))), contentAlignment = Alignment.Center) {
+            MIcon(icon, null, Modifier.size(20.dp), tint = cs.onSurfaceVariant)
         }
-        Spacer(Modifier.width(16.dp))
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

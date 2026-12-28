@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -138,6 +139,8 @@ fun SettingsScreen(
     onOpen: (Screen) -> Unit,
 ) {
     var engineDialog by remember { mutableStateOf(false) }
+    var customEngineName by remember { mutableStateOf(Prefs.customSearchName) }
+    var customEngineUrl by remember { mutableStateOf(Prefs.customSearchUrl) }
     var langDialog by remember { mutableStateOf(false) }
     var dohDialog by remember { mutableStateOf(false) }
     var clearDialog by remember { mutableStateOf(false) }
@@ -239,28 +242,31 @@ fun SettingsScreen(
 
             item { SectionLabel("Appearance") }
             item {
-                ChoiceGroup("Theme", listOf("System", "Light", "Dark"), Prefs.themeMode, index = 0, count = 7) {
+                ChoiceGroup("Theme", listOf("System", "Light", "Dark"), Prefs.themeMode, index = 0, count = 8) {
                     Prefs.themeMode = it; apply()
                 }
             }
-            item { ToggleRow("OLED black", Prefs.oled, 1, 7, "Pure black in dark mode — saves battery on OLED screens") { Prefs.oled = it; apply() } }
+            item { ToggleRow("OLED black", Prefs.oled, 1, 8, "Pure black in dark mode - saves battery on OLED screens") { Prefs.oled = it; apply() } }
             item {
-                ToggleRow("Dynamic color", Prefs.dynamicColor, 2, 7, "Match your wallpaper (Material You)", enabled = Build.VERSION.SDK_INT >= 31) { Prefs.dynamicColor = it }
+                ToggleRow("Dynamic color", Prefs.dynamicColor, 2, 8, "Match your wallpaper (Material You)", enabled = Build.VERSION.SDK_INT >= 31) { Prefs.dynamicColor = it }
             }
-            item { ChoiceGroup("Websites", listOf("Auto", "Light", "Dark"), Prefs.webTheme, index = 3, count = 7) { Prefs.webTheme = it; apply() } }
-            item { ToggleRow("Hide bar while scrolling", Prefs.autoHideBar, 4, 7, "Slides away as you scroll down a page, back when you scroll up") { Prefs.autoHideBar = it } }
+            item { ChoiceGroup("Websites", listOf("Auto", "Light", "Dark"), Prefs.webTheme, index = 3, count = 8) { Prefs.webTheme = it; apply() } }
+            item { ToggleRow("Hide bar while scrolling", Prefs.autoHideBar, 4, 8, "Slides away as you scroll down a page, back when you scroll up") { Prefs.autoHideBar = it } }
+            item {
+                ChoiceGroup("Swipe up on the bottom bar", listOf("Menu", "Tab overview"), Prefs.barSwipeUp, index = 5, count = 8) { Prefs.barSwipeUp = it }
+            }
             // Latch's own language: the phone's when Latch has it, or one picked here.
-            item { ClickRow("Language", dev.latch.browser.Lang.NAMES[Prefs.language] ?: "System", 5, 7) { langDialog = true } }
-            item { ClickRow("Theme studio", "Accent, corners, bar and wallpaper blend", 6, 7) { studio = true } }
+            item { ClickRow("Language", dev.latch.browser.Lang.NAMES[Prefs.language] ?: "System", 6, 8) { langDialog = true } }
+            item { ClickRow("Theme studio", "Accent, corners, bar and wallpaper blend", 7, 8) { studio = true } }
             item {
                 SettingBlock("Text size · ${Math.round(Prefs.uiTextScale * 100)}%", 0, 2) {
                     Slider(
                         value = Prefs.uiTextScale,
-                        onValueChange = { Prefs.uiTextScale = (Math.round(it * 20) / 20f).coerceIn(0.8f, 1.5f) },
-                        valueRange = 0.8f..1.5f,
+                        onValueChange = { Prefs.uiTextScale = (Math.round(it * 20) / 20f).coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX) },
+                        valueRange = TEXT_SCALE_MIN..TEXT_SCALE_MAX,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("Affects Latch's menus, settings and tabs, not website text. Use the menu's Zoom for pages.".t,
+                        Text("Scales Latch's menus, settings and tabs, not website text. Use the menu's Zoom for pages.".t,
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
@@ -269,9 +275,9 @@ fun SettingsScreen(
                     Spacer(Modifier.height(4.dp))
                     // Live preview: everything here is normal Compose text, so it grows and shrinks with the slider.
                     Surface(shape = RoundedCornerShape(latchCorner(18.dp)), color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(
-                                Modifier.size(38.dp).clip(CircleShape).background(cs.primaryContainer),
+                                Modifier.size(36.dp).clip(CircleShape).background(cs.primaryContainer),
                                 contentAlignment = Alignment.Center,
                             ) { Text("Aa".t, style = MaterialTheme.typography.titleMedium, color = cs.onPrimaryContainer) }
                             Spacer(Modifier.width(12.dp))
@@ -284,14 +290,14 @@ fun SettingsScreen(
                 }
             }
             item {
-                SettingBlock("Display size · ${Math.round(Prefs.uiScale * 100)}%", 1, 2) {
+                SettingBlock("UI scale · ${Math.round(Prefs.uiScale * 100)}%", 1, 2) {
                     Slider(
                         value = Prefs.uiScale,
-                        onValueChange = { Prefs.uiScale = (Math.round(it * 20) / 20f).coerceIn(0.85f, 1.15f) },
-                        valueRange = 0.85f..1.15f,
+                        onValueChange = { Prefs.uiScale = (Math.round(it * 20) / 20f).coerceIn(UI_SCALE_MIN, UI_SCALE_MAX) },
+                        valueRange = UI_SCALE_MIN..UI_SCALE_MAX,
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("Scales the spacing, bars, cards and icons around Latch's text.".t,
+                        Text("Scales the whole Latch interface: text, spacing, bars, cards and icons together. Pages keep their own zoom.".t,
                             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
                             modifier = Modifier.weight(1f),
                         )
@@ -301,7 +307,17 @@ fun SettingsScreen(
             }
 
             item { SectionLabel("Search") }
-            item { ClickRow("Search engine", Search.engine.name, 0, 2) { engineDialog = true } }
+            item {
+                ClickRow(
+                    "Search engine",
+                    if (Prefs.searchEngine == Search.CUSTOM_ID && Search.customEngine() != null) Search.customEngine()!!.name else Search.engine.name,
+                    0, 2,
+                ) {
+                    customEngineName = Prefs.customSearchName
+                    customEngineUrl = Prefs.customSearchUrl
+                    engineDialog = true
+                }
+            }
             item { ToggleRow("Search suggestions", Prefs.suggestions, 1, 2, "From DuckDuckGo autocomplete; never in private tabs") { Prefs.suggestions = it } }
 
             item { SectionLabel("Home") }
@@ -604,20 +620,65 @@ fun SettingsScreen(
         dismissButton = { TextButton({ backupPasswordDialog = false; backupPassword = ""; backupPasswordAgain = "" }) { Text("Cancel".t) } },
     )
 
-    if (engineDialog) AlertDialog(
-        onDismissRequest = { engineDialog = false },
-        title = { Text("Search engine".t) },
-        text = {
-            Column {
-                Search.engines.forEach { e ->
-                    Row(Modifier.fillMaxWidth().clip(CircleShape).selectable(selected = Prefs.searchEngine == e.id, role = androidx.compose.ui.semantics.Role.RadioButton) { Prefs.searchEngine = e.id; engineDialog = false }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(Prefs.searchEngine == e.id, null); Spacer(Modifier.width(10.dp)); Text(e.name)
+    if (engineDialog) {
+        val customOk = Search.validTemplate(customEngineUrl)
+        val customSelected = Prefs.searchEngine == Search.CUSTOM_ID && customOk
+        val finishEngineDialog = {
+            if (Prefs.searchEngine == Search.CUSTOM_ID && !customOk) Prefs.searchEngine = "duckduckgo"
+            engineDialog = false
+        }
+        AlertDialog(
+            onDismissRequest = { finishEngineDialog() },
+            title = { Text("Search engine".t) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Search.presets.forEach { e ->
+                        Row(Modifier.fillMaxWidth().clip(CircleShape).selectable(selected = Prefs.searchEngine == e.id, role = androidx.compose.ui.semantics.Role.RadioButton) { Prefs.searchEngine = e.id; engineDialog = false }.heightIn(min = 44.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(Prefs.searchEngine == e.id, null); Spacer(Modifier.width(10.dp)); Text(e.name)
+                        }
                     }
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth().clip(CircleShape).selectable(enabled = customOk, selected = customSelected, role = androidx.compose.ui.semantics.Role.RadioButton) {
+                        if (customOk) {
+                            Prefs.customSearchUrl = Search.normalizeTemplate(customEngineUrl)
+                            Prefs.customSearchName = customEngineName.trim()
+                            Prefs.searchEngine = Search.CUSTOM_ID
+                            engineDialog = false
+                        }
+                    }.heightIn(min = 44.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(customSelected, null, enabled = customOk); Spacer(Modifier.width(10.dp)); Text("Custom".t)
+                    }
+                    OutlinedTextField(
+                        value = customEngineName,
+                        onValueChange = { customEngineName = it.take(32); Prefs.customSearchName = customEngineName.trim() },
+                        label = { Text("Name".t) },
+                        placeholder = { Text("e.g. SearX".t) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(latchCorner(14.dp)),
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    )
+                    OutlinedTextField(
+                        value = customEngineUrl,
+                        onValueChange = { customEngineUrl = it.take(600); Prefs.customSearchUrl = Search.normalizeTemplate(customEngineUrl) },
+                        label = { Text("Search URL".t) },
+                        placeholder = { Text("https://example.com/search?q=%s".t) },
+                        singleLine = true,
+                        isError = customEngineUrl.isNotBlank() && !customOk,
+                        shape = RoundedCornerShape(latchCorner(14.dp)),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                    Text(
+                        if (customEngineUrl.isNotBlank() && !customOk) "Enter a full http(s) address with %s (or {query}) where the search terms go.".t
+                        else "Put %s where your search terms go. {query} works too.".t,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (customEngineUrl.isNotBlank() && !customOk) cs.error else cs.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 4.dp, top = 6.dp, end = 4.dp),
+                    )
                 }
-            }
-        },
-        confirmButton = { TextButton({ engineDialog = false }) { Text("Done".t) } },
-    )
+            },
+            confirmButton = { TextButton(onClick = { finishEngineDialog() }) { Text("Done".t) } },
+        )
+    }
 
     if (dohDialog) AlertDialog(
         onDismissRequest = { dohDialog = false },

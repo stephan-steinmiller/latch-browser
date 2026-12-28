@@ -310,8 +310,8 @@ fun Favicon(url: String?, host: String, size: Dp, modifier: Modifier = Modifier,
 /** Arc's two tilted squares, with the tab count in the front one. */
 @Composable
 fun TabsGlyph(count: Int, modifier: Modifier = Modifier, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
-    Box(modifier.size(46.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(40.dp)) {
+    Box(modifier.size(40.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(34.dp)) {
             val s = size.minDimension * 0.62f
             rotate(-14f, Offset(size.width * 0.42f, size.height * 0.58f)) {
                 drawRoundRect(tint.copy(alpha = 0.45f), topLeft = Offset(size.width * 0.08f, size.height * 0.28f), size = Size(s, s), cornerRadius = CornerRadius(s * 0.24f))
@@ -320,17 +320,17 @@ fun TabsGlyph(count: Int, modifier: Modifier = Modifier, tint: Color = MaterialT
                 drawRoundRect(tint.copy(alpha = 0.85f), topLeft = Offset(size.width * 0.3f, size.height * 0.1f), size = Size(s, s), cornerRadius = CornerRadius(s * 0.24f))
             }
         }
-        // The count sits on the front card: same box (40dp canvas, card at 30%,10% sized 62%), same 10° tilt.
-        if (count > 0) Box(Modifier.size(40.dp)) {
+        // The count sits on the front card: same box (34dp canvas, card at 30%,10% sized 62%), same 10° tilt.
+        if (count > 0) Box(Modifier.size(34.dp)) {
             Box(
-                Modifier.offset(x = 12.dp, y = 4.dp).size(24.8.dp).rotate(10f),
+                Modifier.offset(x = 10.dp, y = 3.4.dp).size(21.dp).rotate(10f),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     if (count > 99) "∞" else count.toString(),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     style = androidx.compose.ui.text.TextStyle(
-                        fontSize = 12.sp, fontWeight = FontWeight.Black, lineHeight = 12.sp,
+                        fontSize = 10.sp, fontWeight = FontWeight.Black, lineHeight = 10.sp,
                         platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
                         lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
                             androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
@@ -356,8 +356,8 @@ fun ConnectedTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
-    height: Dp = 84.dp,
-    iconSize: Dp = 24.dp,
+    height: Dp = 68.dp,
+    iconSize: Dp = 22.dp,
     container: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
     topRow: Boolean = true,
     bottomRow: Boolean = true,
@@ -400,10 +400,10 @@ fun ConnectedTile(
         else Surface(shape = shape, color = tileColor, contentColor = tileContent, modifier = modifier.height(height).then(holdable)) { body() }
     }
     tile {
-        val compact = height < 76.dp
+        val compact = height < 60.dp
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             MIcon(icon, null, Modifier.size(iconSize))
-            Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+            Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
             // Keeps clear of the tile's edges and shrinks to fit (large system font sizes, long labels).
             val style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall
             androidx.compose.foundation.text.BasicText(
@@ -419,8 +419,8 @@ fun ConnectedTile(
 
 @Composable
 fun ConnectedRow(
-    items: List<Triple<String, String, () -> Unit>>, modifier: Modifier = Modifier, height: Dp = 84.dp, selected: (Int) -> Boolean = { false },
-    iconSize: Dp = 24.dp, container: Color = MaterialTheme.colorScheme.surfaceContainerHighest, topRow: Boolean = true, bottomRow: Boolean = true,
+    items: List<Triple<String, String, () -> Unit>>, modifier: Modifier = Modifier, height: Dp = 68.dp, selected: (Int) -> Boolean = { false },
+    iconSize: Dp = 22.dp, container: Color = MaterialTheme.colorScheme.surfaceContainerHighest, topRow: Boolean = true, bottomRow: Boolean = true,
     onLongClick: ((Int) -> Unit)? = null,
 ) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {

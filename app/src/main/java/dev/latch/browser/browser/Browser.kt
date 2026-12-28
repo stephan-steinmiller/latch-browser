@@ -939,7 +939,7 @@ object Browser {
                 // A new page ends reading mode; stop the speech that was reading the old one.
                 if (t.reader) Media.stopReading(t)
                 t.translation = null; t.reader = false; t.picking = false
-                t.pwaManifest = null; t.pwaBase = null; t.pwaInstallable = false
+                t.pwaManifest = null; t.pwaBase = null; t.pwaInstallable = false; t.manifestUrl = null
                 if (t.id == currentId) { showBar(); scrollTab = -1L }
             }
 
@@ -1016,8 +1016,12 @@ object Browser {
                 // Parse now (not when the menu opens) so "Install app" can appear immediately and a
                 // malformed manifest never offers an install that would fail.
                 t.pwaManifest = manifest
-                t.pwaBase = t.url
-                t.pwaInstallable = PwaManifest.parse(t.url, manifest) != null
+                // Resolve relative start_url, scope and icons against the manifest's own address when the page
+                // has revealed it (the callback only hands over the parsed JSON); older messages fall back to
+                // the page address.
+                val base = t.manifestUrl ?: t.url
+                t.pwaBase = base
+                t.pwaInstallable = PwaManifest.parse(base, manifest) != null
             }
         }
 

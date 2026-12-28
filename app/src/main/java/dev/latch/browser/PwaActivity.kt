@@ -43,7 +43,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +57,7 @@ import dev.latch.browser.browser.Engine
 import dev.latch.browser.browser.Notifier
 import dev.latch.browser.browser.Pwa
 import dev.latch.browser.browser.Pwas
+import dev.latch.browser.browser.SiteIcons
 import dev.latch.browser.data.Prefs
 import dev.latch.browser.ui.LatchTheme
 import dev.latch.browser.ui.MIcon
@@ -82,7 +85,8 @@ class PwaActivity : ComponentActivity() {
         private const val REQ_GEO = 401
     }
 
-    private var session: GeckoSession? = null
+    private var currentPwa by mutableStateOf<Pwa?>(null)
+    private var session by mutableStateOf<GeckoSession?>(null)
     private var geoResult: GeckoResult<Int>? = null
     private var pageTitle by mutableStateOf("")
     private var pageUrl by mutableStateOf("")
@@ -100,8 +104,38 @@ class PwaActivity : ComponentActivity() {
         Notifier.ensureChannels(this)
         Engine.runtime.webNotificationDelegate = Notifier
 
-        val pwa = Pwas.byId(intent.getStringExtra(EXTRA_ID))
+        val pwa = loadPwa(intent)
         if (pwa == null) { finish(); return }
+
+        setContent {
+            LatchTheme {
+                val p = currentPwa
+                val s = session
+                if (p != null && s != null) PwaScreen(this, p, s)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val pwa = loadPwa(intent) ?: return finishAndRemoveTask()
+        applyTaskDescription(pwa)
+    }
+
+    /** Opens the web app named by [i], replacing any previous app in this window. */
+    private fun loadPwa(i: Intent?): Pwa? {
+        val pwa = Pwas.byId(i?.getStringExtra(EXTRA_ID)) ?: return null
+        if (currentPwa?.id == pwa.id && session != null && i?.getStringExtra(EXTRA_URL) == null && i?.getStringExtra(EXTRA_FORM_HTML) == null) {
+            // Same app brought forward again: keep its page and history as they are.
+            applyTaskDescription(pwa)
+            return pwa
+        }
+        runCatching { session?.close() }
+        geoResult = null
+        loading = true
+        canGoBack = false
+        ready = false
         pageTitle = pwa.name
         pageUrl = pwa.startUrl
 
@@ -157,7 +191,7 @@ class PwaActivity : ComponentActivity() {
 
             override fun onFirstContentfulPaint(session: GeckoSession) { ready = true }
 
-            override fun onCloseRequest(session: GeckoSession) { finish() }
+            override fun onCloseRequest(session: GeckoSession) { finishAndRemoveTask() }
 
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 Downloads.save(applicationContext, response, false)
@@ -204,16 +238,27 @@ class PwaActivity : ComponentActivity() {
         }
         s.open(Engine.runtime)
 
-        val form = intent.getStringExtra(EXTRA_FORM_HTML)
-        val url = intent.getStringExtra(EXTRA_URL)
+        val form = i?.getStringExtra(EXTRA_FORM_HTML)
+        val url = i?.getStringExtra(EXTRA_URL)
         when {
             form != null -> s.loadUri("data:text/html;charset=utf-8," + Uri.encode(form))
             url != null -> s.loadUri(url)
             else -> s.loadUri(pwa.startUrl)
         }
+        currentPwa = pwa
+        applyTaskDescription(pwa)
+        return pwa
+    }
 
-        setContent {
-            LatchTheme { PwaScreen(this, pwa, s) }
+    /** Recents and the app-switcher card show this web app's own name, icon and colour, not Latch's. */
+    @Suppress("DEPRECATION")
+    private fun applyTaskDescription(pwa: Pwa) {
+        val icon = pwa.iconFile?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
+            ?: SiteIcons.monogram(pwa.shortName.ifBlank { pwa.name }, SiteIcons.colorFor(pwa.name))
+        val color = runCatching { AndroidColor.parseColor(pwa.themeColor ?: pwa.backgroundColor ?: "#101014") }
+            .getOrDefault(AndroidColor.BLACK)
+        runCatching {
+            setTaskDescription(android.app.ActivityManager.TaskDescription(pwa.name, icon, color))
         }
     }
 
@@ -258,21 +303,24 @@ class PwaActivity : ComponentActivity() {
                 .getOrDefault(AndroidColor.parseColor("#101014"))
         }
         val bgColor = androidx.compose.ui.graphics.Color(bg)
+        val cs = MaterialTheme.colorScheme
+        // The top bar is Latch's surface colour once the page is showing; the splash takes the manifest colour.
+        val lightStatusBar = if (!ready) androidx.core.graphics.ColorUtils.calculateLuminance(bg) > 0.5
+            else cs.surface.luminance() > 0.5f
         SideEffect {
-            WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars =
-                androidx.core.graphics.ColorUtils.calculateLuminance(bg) > 0.5
+            WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = lightStatusBar
         }
         BackHandler {
-            if (canGoBack) session.goBack() else finish()
+            if (canGoBack) session.goBack() else finishAndRemoveTask()
         }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
             Column(Modifier.fillMaxSize()) {
                 Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
                     Row(
-                        Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(start = 4.dp, end = 4.dp),
+                        Modifier.fillMaxWidth().statusBarsPadding().height(52.dp).padding(start = 4.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(onClick = { if (canGoBack) session.goBack() else finish() }) {
+                        IconButton(onClick = { if (canGoBack) session.goBack() else finishAndRemoveTask() }) {
                             MIcon(Sym.ArrowBack, "Back")
                         }
                         Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
@@ -307,6 +355,7 @@ class PwaActivity : ComponentActivity() {
                         setSession(session)
                         installHalvedSettledKeyboardHeight(imeSource, imeTarget) { true }
                     } },
+                    update = { view -> if (view.session !== session) view.setSession(session) },
                     modifier = Modifier.weight(1f).fillMaxWidth().settledImePadding(imeSource, imeTarget, ime, density),
                 )
             }
@@ -314,14 +363,14 @@ class PwaActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize().background(bgColor), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         val bmp = remember(pwa.iconFile) { pwa.iconFile?.let { BitmapFactory.decodeFile(it) } }
-                        if (bmp != null) Image(
-                            bmp.asImageBitmap(), pwa.name,
-                            modifier = Modifier.size(88.dp),
-                        ) else Image(
-                            androidx.compose.ui.res.painterResource(R.mipmap.ic_launcher), pwa.name,
-                            modifier = Modifier.size(88.dp),
+                        val icon = remember(bmp, pwa.name) {
+                            bmp?.asImageBitmap() ?: SiteIcons.monogram(pwa.shortName.ifBlank { pwa.name }, SiteIcons.colorFor(pwa.name)).asImageBitmap()
+                        }
+                        Image(
+                            icon, pwa.name,
+                            modifier = Modifier.size(80.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(22.dp)),
                         )
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(16.dp))
                         Text(
                             pwa.name,
                             color = if (androidx.core.graphics.ColorUtils.calculateLuminance(bg) > 0.5) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White,

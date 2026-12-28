@@ -50,20 +50,34 @@
     return best && best.href && !best.href.endsWith(".svg") ? best.href : "";
   };
 
+  const manifestUrl = () => {
+    const l = document.querySelector('link[rel~="manifest"]');
+    return l && l.href && /^https?:/i.test(l.href) ? l.href : "";
+  };
+
   let sent = null;
   const meta = (painted) => {
     let theme = themeTag();
     if (theme && !/^(#|rgb)/i.test(theme)) theme = norm(theme);
     if (!theme) {
       // Without a tag the colour comes from the page itself, which is only worth asking once it has drawn.
-      if (!painted) return;
+      // The manifest link is known before that though, and the app needs it early to resolve relative URLs.
+      if (!painted) {
+        const manifest = manifestUrl();
+        if (manifest && sent == null) {
+          sent = "||" + manifest;
+          port.postMessage({ type: "meta", theme: "", icon: "", manifest, url: location.href });
+        }
+        return;
+      }
       theme = background();
     }
     const icon = iconUrl();
-    const sig = theme + "|" + icon;
+    const manifest = manifestUrl();
+    const sig = theme + "|" + icon + "|" + manifest;
     if (sig === sent) return;
     sent = sig;
-    port.postMessage({ type: "meta", theme, icon, url: location.href });
+    port.postMessage({ type: "meta", theme, icon, manifest, url: location.href });
   };
   let metaTimer = 0;
   const metaSoon = (ms) => { clearTimeout(metaTimer); metaTimer = setTimeout(() => meta(true), ms); };

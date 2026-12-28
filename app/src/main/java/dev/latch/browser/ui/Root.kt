@@ -274,7 +274,7 @@ fun LatchRoot(activity: MainActivity) {
             MenuAction.Extensions -> { sheet = null; settingsChild = false; screen = Screen.Extensions }
             MenuAction.Settings -> { sheet = null; settingsChild = false; screen = Screen.Settings }
             MenuAction.PrivateTab -> sheet = Sheet.Search(private = true)
-            MenuAction.HomeScreen -> { sheet = null; t?.let { activity.addToHomeScreen(it.url, it.displayTitle) } }
+            MenuAction.HomeScreen -> { sheet = null; t?.let { activity.addToHomeScreen(it.url, it.displayTitle, it.favicon) } }
             MenuAction.InstallApp -> { sheet = null; t?.let { activity.installPwa(it) } }
             MenuAction.Pdf -> {
                 sheet = null
@@ -304,6 +304,9 @@ fun LatchRoot(activity: MainActivity) {
             t != null && t.failedUri != null && !t.canBack && !t.editOffered -> editFailed(t)
             t != null && t.canBack -> t.session?.goBack()
             t != null && t.parentId != null && Browser.tabs.any { it.id == t.parentId } -> Browser.close(t, undoable = false)
+            // Opened from another app (a link in Gemini, a share sheet, a widget): leave Latch and hand the
+            // screen back to that app instead of moving the task behind the Home screen.
+            activity.openedFromOtherApp -> if (activity.isTaskRoot) activity.finishAndRemoveTask() else activity.finish()
             else -> activity.moveTaskToBack(true)
         }
     }
@@ -320,7 +323,7 @@ fun LatchRoot(activity: MainActivity) {
     // there is nothing to gain by forcing it shown. The bar simply stays as it is, under the keyboard.
     val collapsible = Prefs.autoHideBar && barShown
     val density = LocalDensity.current
-    val barPx = remember(density) { mutableIntStateOf(with(density) { 82.dp.roundToPx() }) }
+    val barPx = remember(density) { mutableIntStateOf(with(density) { LatchBarHeight.roundToPx() }) }
     val navBarInsets = WindowInsets.navigationBars
     val navInsetPx = remember(density) { navBarInsets.getBottom(density) }
     val reservedBarPx = if (barShown) barPx.intValue + navInsetPx else 0
@@ -481,6 +484,7 @@ fun LatchRoot(activity: MainActivity) {
                 onNew = { openNew(tab?.private == true) },
                 onNewLong = { sheet = Sheet.Search(private = true) },
                 onMenu = { sheet = Sheet.Menu },
+                onSwipeUp = { if (Prefs.barSwipeUp == 1) openSwitcher() else sheet = Sheet.Menu },
                 onSwipe = { dir ->
                     // Several steps can fire before the (async) thumbnail capture finishes, so step from
                     // the tab we're already heading to rather than the one still on screen.
@@ -600,7 +604,7 @@ fun LatchRoot(activity: MainActivity) {
         PromptHost()
 
         // Swipe a snackbar sideways (or tap its text) to get rid of it straight away.
-        SnackbarHost(snackHost, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 96.dp)) { data ->
+        SnackbarHost(snackHost, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = LatchBarHeight + 8.dp)) { data ->
             val swipe = androidx.compose.material3.rememberSwipeToDismissBoxState()
             androidx.compose.material3.SwipeToDismissBox(
                 swipe, backgroundContent = {},

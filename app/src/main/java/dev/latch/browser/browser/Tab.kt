@@ -73,6 +73,8 @@ class Tab(
     var pwaManifest by mutableStateOf<JSONObject?>(null)
     var pwaBase by mutableStateOf<String?>(null)
     var pwaInstallable by mutableStateOf(false)
+    /** The page's manifest link address, for resolving relative start_url and icon paths. */
+    var manifestUrl by mutableStateOf<String?>(null)
 
     /**
      * The page has reported a real address since its session was created. Until then Gecko's own empty first
@@ -125,6 +127,7 @@ class Tab(
             "meta" -> {
                 themeColor = parseColor(o.optString("theme"))
                 o.optString("icon").takeIf { it.startsWith("http") }?.let { iconUrl = it }
+                o.optString("manifest").takeIf { it.startsWith("http") }?.let { manifestUrl = it }
             }
             "text" -> { pending?.invoke(o); pending = null }
             "warm" -> if (!private) Engine.warm(o.optString("url"))

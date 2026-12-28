@@ -112,20 +112,20 @@ private fun HomeHeader() {
             if (h24) append(now.format(DateTimeFormatter.ofPattern("HH:mm")))
             else {
                 append(now.format(DateTimeFormatter.ofPattern("h:mm")))
-                pushStyle(androidx.compose.ui.text.SpanStyle(fontSize = 32.sp, fontWeight = FontWeight.Bold))
+                pushStyle(androidx.compose.ui.text.SpanStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold))
                 append(" " + now.format(DateTimeFormatter.ofPattern("a", java.util.Locale.getDefault())))
                 pop()
             }
         }
     }
-    Spacer(Modifier.height(28.dp))
+    Spacer(Modifier.height(20.dp))
     Text(
         now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")), style = MaterialTheme.typography.titleMedium,
         color = cs.primary,
     )
     Text(greeting, style = MaterialTheme.typography.displayMedium, modifier = Modifier.padding(top = 4.dp))
     Text(
-        clock, style = MaterialTheme.typography.displayLarge.copy(fontSize = 88.sp, lineHeight = 92.sp),
+        clock, style = MaterialTheme.typography.displayLarge.copy(fontSize = 60.sp, lineHeight = 64.sp),
         fontWeight = FontWeight.Black, color = cs.onSurface.copy(alpha = 0.92f),
     )
 }
@@ -144,11 +144,11 @@ fun HomeScreen(activity: MainActivity, onSearch: () -> Unit) {
             .padding(horizontal = 16.dp)
     ) {
         HomeHeader()
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(12.dp))
 
         // Search pill
-        Surface(onClick = onSearch, shape = CircleShape, color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().height(64.dp)) {
-            Row(Modifier.padding(start = 22.dp, end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(onClick = onSearch, shape = CircleShape, color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+            Row(Modifier.padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 MIcon(Sym.Search, null, tint = cs.onSurfaceVariant)
                 Spacer(Modifier.width(14.dp))
                 Text("Search or type a URL".t, style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -162,7 +162,7 @@ fun HomeScreen(activity: MainActivity, onSearch: () -> Unit) {
         val shown = Prefs.pinsFor(Prefs.activeSpace)
         if (shown.isNotEmpty()) {
             SectionLabel(Prefs.spaces.firstOrNull { it.id == Prefs.activeSpace }?.name?.let { "$it pins" } ?: "Pinned")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(14.dp), maxItemsInEachRow = 4, modifier = Modifier.fillMaxWidth()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 4, modifier = Modifier.fillMaxWidth()) {
                 shown.forEachIndexed { i, pin ->
                     val host = android.net.Uri.parse(pin.url).host?.removePrefix("www.") ?: ""
                     Column(
@@ -172,8 +172,8 @@ fun HomeScreen(activity: MainActivity, onSearch: () -> Unit) {
                         ).padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Favicon(Net.faviconFor(host), host, 52.dp, shape = shapes[i % shapes.size].toShape(), container = if (i % 2 == 0) cs.primaryContainer else cs.tertiaryContainer)
-                        Spacer(Modifier.height(8.dp))
+                        Favicon(Net.faviconFor(host), host, 46.dp, shape = shapes[i % shapes.size].toShape(), container = if (i % 2 == 0) cs.primaryContainer else cs.tertiaryContainer)
+                        Spacer(Modifier.height(6.dp))
                         Text(pin.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -264,14 +264,14 @@ private fun WeatherCard(activity: MainActivity) {
     Card {
         when (val s = state) {
             WeatherState.Loading -> Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) { ContainedLoadingIndicator() }
-            WeatherState.NeedsLocation -> Column(Modifier.padding(24.dp)) {
+            WeatherState.NeedsLocation -> Column(Modifier.padding(20.dp)) {
                 Text("Local weather".t, style = MaterialTheme.typography.titleLarge)
                 Text("Allow location to see weather where you are. Location stays on your device and is only sent to Open-Meteo as coordinates.".t, color = cs.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
                 FilledTonalButton(onClick = {
                     activity.requestAndroidPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)) { reload++ }
                 }) { MIcon(Sym.LocationOn, null); Spacer(Modifier.width(8.dp)); Text("Use my location".t) }
             }
-            is WeatherState.Error -> Column(Modifier.padding(24.dp)) {
+            is WeatherState.Error -> Column(Modifier.padding(20.dp)) {
                 Text(s.msg, color = cs.onSurfaceVariant)
                 FilledTonalButton(onClick = { reload++ }, modifier = Modifier.padding(top = 8.dp)) { Text("Retry".t) }
             }
@@ -283,7 +283,7 @@ private fun WeatherCard(activity: MainActivity) {
 @Composable
 private fun WeatherBody(w: Net.Weather) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.padding(22.dp)) {
+    Column(Modifier.padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -294,9 +294,9 @@ private fun WeatherBody(w: Net.Weather) {
                 Text("${Net.weatherText(w.code)} · feels ${w.feels.roundToInt()}°", style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant)
             }
             Box(
-                Modifier.size(104.dp).clip((if (w.isDay) MaterialShapes.Sunny else MaterialShapes.Cookie12Sided).toShape()).background(if (w.isDay) cs.tertiaryContainer else cs.secondaryContainer),
+                Modifier.size(84.dp).clip((if (w.isDay) MaterialShapes.Sunny else MaterialShapes.Cookie12Sided).toShape()).background(if (w.isDay) cs.tertiaryContainer else cs.secondaryContainer),
                 contentAlignment = Alignment.Center,
-            ) { Text(weatherEmoji(w.code, w.isDay), fontSize = 46.sp) }
+            ) { Text(weatherEmoji(w.code, w.isDay), fontSize = 36.sp) }
         }
         Spacer(Modifier.height(14.dp))
         val h24 = use24h()

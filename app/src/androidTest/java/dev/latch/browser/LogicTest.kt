@@ -45,6 +45,33 @@ class LogicTest {
         assertNull(Search.queryOf("https://example.com/?q=nope"))
     }
 
+    @Test fun customSearchEngineTemplateWorks() {
+        val oldEngine = Prefs.searchEngine
+        val oldName = Prefs.customSearchName
+        val oldUrl = Prefs.customSearchUrl
+        try {
+            assertTrue(Search.validTemplate("https://example.com/search?q=%s"))
+            assertTrue(Search.validTemplate("https://example.com/find?term={query}"))
+            assertFalse(Search.validTemplate("example.com/search?q=%s"))
+            assertFalse(Search.validTemplate("https://example.com/search"))
+            assertFalse(Search.validTemplate("javascript:alert(%s)"))
+            Prefs.customSearchName = "Example"
+            Prefs.customSearchUrl = "https://example.com/find?term={query}"
+            Prefs.searchEngine = Search.CUSTOM_ID
+            assertEquals("Example", Search.engine.name)
+            val url = Search.searchUrl("how fast is ark?")
+            assertEquals("https://example.com/find?term=how+fast+is+ark%3F", url)
+            assertEquals("how fast is ark?", Search.queryOf(url))
+            // A broken custom engine never hijacks searches; they fall back to the first built-in one.
+            Prefs.customSearchUrl = "not a url"
+            assertEquals("duckduckgo", Search.engine.id)
+        } finally {
+            Prefs.searchEngine = oldEngine
+            Prefs.customSearchName = oldName
+            Prefs.customSearchUrl = oldUrl
+        }
+    }
+
     @Test fun secureDnsAddressesAreValidated() {
         assertTrue(Engine.validDoh("https://dns.quad9.net/dns-query"))
         assertTrue(Engine.validDoh("  https://1.1.1.1/dns-query "))

@@ -129,7 +129,8 @@
         <activity
             android:name=".PwaActivity"
             android:exported="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
+            android:taskAffinity="dev.latch.browser.pwa"
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.Latch"

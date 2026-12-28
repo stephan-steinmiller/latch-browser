@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PageSize
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.pager.rememberPagerState
@@ -86,6 +90,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.zIndex
 import dev.latch.browser.browser.Browser
 import dev.latch.browser.data.Prefs
 import dev.latch.browser.data.Space
@@ -99,9 +104,6 @@ import kotlin.math.roundToInt
 fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     var privateMode by rememberSaveable { mutableStateOf(Browser.current?.private == true) }
-    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-    // Remembered between visits; until the user picks one, tablets get the grid and phones the cards.
-    val grid = when (Prefs.tabView) { 1 -> false; 2 -> true; else -> screenW >= 600 }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var newSpace by remember { mutableStateOf(false) }
@@ -115,7 +117,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
     }
     fun spaceOf(t: Tab): Space? = Prefs.spaces.firstOrNull { it.id == t.space }
 
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(cs.surface)
@@ -130,9 +132,14 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
             )
             .clickable(interactionSource = null, indication = null) {}
     ) {
+        // Read the width in Latch's own density (BoxWithConstraints), not the system configuration, so the
+        // deck stays centred and proportional at every UI scale.
+        val screenW = maxWidth.value
+        // Remembered between visits; until the user picks one, tablets get the grid and phones the cards.
+        val grid = when (Prefs.tabView) { 1 -> false; 2 -> true; else -> screenW >= 600 }
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             // Header: Tabs / Private toggle group
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
                     val profileTabs = Browser.tabs.filter { it.profileId == Prefs.activeProfileId }
                     val normalCount = profileTabs.count { !it.private }
@@ -167,10 +174,10 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
-                                Modifier.size(140.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(cs.primaryContainer),
+                                Modifier.size(112.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(cs.primaryContainer),
                                 contentAlignment = Alignment.Center,
-                            ) { MIcon(Sym.Add, null, Modifier.size(56.dp), tint = cs.onPrimaryContainer) }
-                            Spacer(Modifier.height(20.dp))
+                            ) { MIcon(Sym.Add, null, Modifier.size(44.dp), tint = cs.onPrimaryContainer) }
+                            Spacer(Modifier.height(16.dp))
                             val nothingFound = searching && needle.isNotEmpty()
                             Text(if (nothingFound) "No tab matches" else if (privateMode) "No private tabs" else "No open tabs", style = MaterialTheme.typography.headlineSmall)
                             Text(if (nothingFound) "Try a word from its title or address" else "Tap + to start browsing", color = cs.onSurfaceVariant)
@@ -217,10 +224,20 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         }
                         previousIds = ids
                     }
+                    // Card deck: wide, tall cards with their neighbours tucked slightly behind, and a fling
+                    // can cross any number of cards before snapping (no one-tab-per-swipe limit).
+                    val cardWidth = minOf(screenW - 64f, 400f).coerceAtLeast(180f)
+                    val sidePad = ((screenW - cardWidth) / 2f).coerceAtLeast(0f)
+                    val fling = PagerDefaults.flingBehavior(
+                        state = pager,
+                        pagerSnapDistance = PagerSnapDistance.atMost(list.size.coerceAtLeast(1)),
+                    )
                     HorizontalPager(
                         state = pager,
-                        contentPadding = PaddingValues(horizontal = maxOf(64, (screenW - 480) / 2).dp),
-                        pageSpacing = 14.dp,
+                        pageSize = PageSize.Fixed(cardWidth.dp),
+                        contentPadding = PaddingValues(horizontal = sidePad.dp),
+                        pageSpacing = (-cardWidth * 0.10f).dp,
+                        flingBehavior = fling,
                         modifier = Modifier.fillMaxSize(),
                         key = { list[it].id },
                     ) { page ->
@@ -228,11 +245,14 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         Box(
                             // The swipe position is read in the layer, not in composition: swiping only redraws the
                             // cards instead of recomposing every one of them on every frame.
-                            Modifier.fillMaxSize().graphicsLayer {
-                                val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                                val s = 1f - 0.08f * offset
-                                scaleX = s; scaleY = s; alpha = 1f - 0.35f * offset
-                            },
+                            Modifier.fillMaxSize()
+                                .zIndex(if (page == pager.currentPage) 1f else 0f)
+                                .graphicsLayer {
+                                    val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                                    val s = 1f - 0.10f * offset
+                                    scaleX = s; scaleY = s; alpha = 1f - 0.30f * offset
+                                    translationY = 10.dp.toPx() * offset
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             // The incoming card (the next tab after a close) fades and scales in instead of
@@ -240,9 +260,11 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                             androidx.compose.animation.AnimatedVisibility(
                                 visible = true,
                                 enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.92f),
+                                modifier = Modifier.fillMaxSize(),
                             ) {
                                 TabCard(
                                     t, compact = false,
+                                    modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
                                     onOpen = { Browser.select(t, wake = false); onClose() },
                                     onCloseTab = { Browser.close(t, wake = false) },
                                     space = spaceOf(t),
@@ -267,16 +289,16 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
 
             // Bottom bar: view mode · new tab · clear all (Arc's switcher layout)
             Row(
-                Modifier.fillMaxWidth().height(84.dp).padding(horizontal = 16.dp),
+                Modifier.fillMaxWidth().height(LatchSwitcherFooter).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    IconButton(onClick = { Prefs.tabView = if (grid) 1 else 2 }, modifier = Modifier.size(56.dp)) {
-                        MIcon(if (grid) Sym.ViewCarousel else Sym.GridView, if (grid) "Card view" else "Grid view", Modifier.size(28.dp))
+                    IconButton(onClick = { Prefs.tabView = if (grid) 1 else 2 }, modifier = Modifier.size(44.dp)) {
+                        MIcon(if (grid) Sym.ViewCarousel else Sym.GridView, if (grid) "Card view" else "Grid view", Modifier.size(24.dp))
                     }
                 }
-                Surface(onClick = { onNewTab(privateMode) }, shape = CircleShape, color = cs.surfaceContainerHighest, modifier = Modifier.width(118.dp).height(58.dp)) {
-                    Box(contentAlignment = Alignment.Center) { MIcon(Sym.Add, "New tab", Modifier.size(30.dp)) }
+                Surface(onClick = { onNewTab(privateMode) }, shape = CircleShape, color = cs.surfaceContainerHighest, modifier = Modifier.width(96.dp).height(48.dp)) {
+                    Box(contentAlignment = Alignment.Center) { MIcon(Sym.Add, "New tab", Modifier.size(24.dp)) }
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
                     androidx.compose.material3.TextButton(
@@ -589,19 +611,19 @@ private fun TabCard(
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(Modifier.fillMaxWidth().padding(bottom = if (compact) 0.dp else 12.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Favicon(t.favicon, t.host, if (compact) 22.dp else 30.dp, container = cs.surfaceContainerHigh)
-            Spacer(Modifier.width(10.dp))
+        Row(Modifier.fillMaxWidth().padding(bottom = if (compact) 0.dp else 8.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Favicon(t.favicon, t.host, if (compact) 20.dp else 24.dp, container = cs.surfaceContainerHigh)
+            Spacer(Modifier.width(8.dp))
             Text(
-                t.displayTitle, style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
+                t.displayTitle, style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
                 color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             // A sleeping tab: its page isn't loaded, it comes back when you open it.
-            if (t.asleep) MIcon(Sym.Bedtime, "Asleep", Modifier.padding(horizontal = 4.dp).size(if (compact) 15.dp else 18.dp), tint = cs.onSurfaceVariant)
-            if (compact) IconButton(onClick = onCloseTab, modifier = Modifier.size(48.dp)) { MIcon(Sym.Close, "Close tab", Modifier.size(20.dp), tint = cs.onSurfaceVariant) }
+            if (t.asleep) MIcon(Sym.Bedtime, "Asleep", Modifier.padding(horizontal = 4.dp).size(if (compact) 14.dp else 16.dp), tint = cs.onSurfaceVariant)
+            if (compact) IconButton(onClick = onCloseTab, modifier = Modifier.size(44.dp)) { MIcon(Sym.Close, "Close tab", Modifier.size(18.dp), tint = cs.onSurfaceVariant) }
         }
-        val shape = RoundedCornerShape(latchCorner(if (compact) 24.dp else 40.dp))
-        Box(Modifier.fillMaxWidth().aspectRatio(if (compact) 0.72f else 0.6f)) {
+        val shape = RoundedCornerShape(latchCorner(if (compact) 20.dp else 32.dp))
+        Box(if (compact) Modifier.fillMaxWidth().aspectRatio(0.72f) else Modifier.fillMaxWidth().weight(1f)) {
         Surface(
             onClick = onOpen, shape = shape, color = cs.surfaceContainerHigh,
             // Kept at 3 dp even when transparent, so gaining focus animates the colour instead of nudging layout.
@@ -624,9 +646,9 @@ private fun TabCard(
                 if (shown != null) Image(shown, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Favicon(t.favicon, t.host, if (compact) 56.dp else 88.dp, shape = MaterialShapes.Cookie9Sided.toShape(), container = cs.primaryContainer)
-                        Spacer(Modifier.height(14.dp))
-                        Text(t.host, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                        Favicon(t.favicon, t.host, if (compact) 44.dp else 72.dp, shape = MaterialShapes.Cookie9Sided.toShape(), container = cs.primaryContainer)
+                        Spacer(Modifier.height(10.dp))
+                        Text(t.host, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -635,15 +657,15 @@ private fun TabCard(
         // Tapping it moves the tab, which is also the only place a space can be picked.
         if (onMoveSpace != null) {
             Box(
-                Modifier.align(Alignment.TopStart).padding(10.dp)
-                    .size(if (compact) 28.dp else 32.dp).clip(CircleShape)
+                Modifier.align(Alignment.TopStart).padding(8.dp)
+                    .size(if (compact) 24.dp else 28.dp).clip(CircleShape)
                     .background(cs.surfaceContainerHighest.copy(alpha = 0.95f))
                     .clickable(onClick = onMoveSpace),
                 contentAlignment = Alignment.Center,
             ) {
-                if (!space?.emoji.isNullOrBlank()) Text(space.emoji, style = MaterialTheme.typography.labelLarge)
+                if (!space?.emoji.isNullOrBlank()) Text(space.emoji, style = MaterialTheme.typography.labelMedium)
                 else Box(
-                    Modifier.size(if (compact) 13.dp else 15.dp).clip(CircleShape)
+                    Modifier.size(if (compact) 11.dp else 13.dp).clip(CircleShape)
                         .background(space?.let { SpaceColor(it.color) } ?: cs.outline),
                 )
             }

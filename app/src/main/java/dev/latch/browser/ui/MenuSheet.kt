@@ -76,26 +76,26 @@ private fun MenuSheetBody(tab: Tab?, onAction: (MenuAction) -> Unit, onDismiss: 
             .verticalScroll(scroll)
     ) {
         // ---- URL pill: back · forward · domain · copy link · reload
-        Surface(shape = CircleShape, color = cs.surfaceContainerHighest, modifier = Modifier.fillMaxWidth().height(76.dp)) {
-            Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(shape = CircleShape, color = cs.surfaceContainerHighest, modifier = Modifier.fillMaxWidth().height(60.dp)) {
+            Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { tab?.session?.goBack(); onDismiss() }, enabled = tab?.canBack == true) {
-                    MIcon(Sym.ArrowBack, "Back", Modifier.size(28.dp))
+                    MIcon(Sym.ArrowBack, "Back", Modifier.size(22.dp))
                 }
                 IconButton(onClick = { tab?.session?.goForward(); onDismiss() }, enabled = tab?.canForward == true) {
-                    MIcon(Sym.ArrowForward, "Forward", Modifier.size(28.dp))
+                    MIcon(Sym.ArrowForward, "Forward", Modifier.size(22.dp))
                 }
                 Row(
-                    Modifier.weight(1f).height(56.dp).clickable { onAction(MenuAction.EditUrl) },
+                    Modifier.weight(1f).height(44.dp).clickable { onAction(MenuAction.EditUrl) },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
                 ) {
-                    if (tab?.isSecure == true) MIcon(Sym.Lock, null, Modifier.size(15.dp), tint = cs.onSurfaceVariant)
+                    if (tab?.isSecure == true) MIcon(Sym.Lock, null, Modifier.size(14.dp), tint = cs.onSurfaceVariant)
                     Spacer(Modifier.width(4.dp))
-                    // Shrinks (down to 14sp) before it has to cut the domain short.
+                    // Shrinks (down to 13sp) before it has to cut the domain short.
                     androidx.compose.foundation.text.BasicText(
                         if (tab == null) "Search" else tab.host.removePrefix("www.").ifBlank { tab.url },
-                        style = MaterialTheme.typography.titleLarge.copy(color = cs.onSurface, textAlign = TextAlign.Center),
+                        style = MaterialTheme.typography.titleMedium.copy(color = cs.onSurface, textAlign = TextAlign.Center),
                         maxLines = 1, overflow = if (tab == null) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
-                        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 14.sp, maxFontSize = MaterialTheme.typography.titleLarge.fontSize),
+                        autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 13.sp, maxFontSize = MaterialTheme.typography.titleMedium.fontSize),
                     )
                 }
                 // Tap copies the address; hold copies it without the tracking tags (utm_…, fbclid, gclid and the like).
@@ -113,13 +113,13 @@ private fun MenuSheetBody(tab: Tab?, onAction: (MenuAction) -> Unit, onDismiss: 
                             Browser.host?.snack("Clean link copied")
                         }
                     },
-                ) { MIcon(Sym.Link, "Copy link (hold for a clean link)", Modifier.size(28.dp)) }
+                ) { MIcon(Sym.Link, "Copy link (hold for a clean link)", Modifier.size(22.dp)) }
                 // Tap reloads (or stops); hold reloads from the site, ignoring everything cached.
                 HoldButton(
                     enabled = tab != null,
                     onClick = { tab?.let { t -> if (t.loading) t.session?.stop() else Browser.ensureSession(t).reload() }; onDismiss() },
                     onHold = { tab?.let { Browser.hardReload(it); Browser.host?.snack("Reloading without the cache") }; onDismiss() },
-                ) { MIcon(if (tab?.loading == true) Sym.Close else Sym.Refresh, "Reload (hold to reload without the cache)", Modifier.size(28.dp)) }
+                ) { MIcon(if (tab?.loading == true) Sym.Close else Sym.Refresh, "Reload (hold to reload without the cache)", Modifier.size(22.dp)) }
             }
         }
 
@@ -159,7 +159,7 @@ private fun MenuSheetBody(tab: Tab?, onAction: (MenuAction) -> Unit, onDismiss: 
             if (r > 0) Spacer(Modifier.height(2.dp))
             ConnectedRow(
                 ids.map { id -> tools.getValue(id).let { Triple(it.icon, it.label, it.run) } },
-                selected = { tools.getValue(ids[it]).on }, height = 84.dp, iconSize = 26.dp,
+                selected = { tools.getValue(ids[it]).on }, height = 68.dp, iconSize = 22.dp,
                 topRow = r == 0, bottomRow = r == quick.size / 4 - 1,
                 onLongClick = { editing = r * 4 + it },
             )
@@ -199,7 +199,7 @@ private fun MenuSheetBody(tab: Tab?, onAction: (MenuAction) -> Unit, onDismiss: 
             Modifier
                 .fillMaxWidth()
                 .onPlaced { fold = (it.positionInParent().y + it.size.height).roundToInt() }
-                .height(48.dp)
+                .height(42.dp)
                 .clip(CircleShape)
                 .clickable { scope.launch { scroll.animateScrollTo(if (opened > 0.5f) 0 else scroll.maxValue) } },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
@@ -218,7 +218,7 @@ private fun MenuSheetBody(tab: Tab?, onAction: (MenuAction) -> Unit, onDismiss: 
                 Triple(Sym.Download, "Downloads".t) { onAction(MenuAction.Downloads) },
                 Triple(Sym.Extension, "Add-ons".t) { onAction(MenuAction.Extensions) },
                 Triple(Sym.Settings, "Settings".t) { onAction(MenuAction.Settings) },
-            ), height = 70.dp, iconSize = 24.dp, container = cs.surfaceContainerHigh, bottomRow = false,
+            ), height = 58.dp, iconSize = 20.dp, container = cs.surfaceContainerHigh, bottomRow = false,
         )
         Spacer(Modifier.height(2.dp))
         val canInstall = tab?.pwaInstallable == true
@@ -230,7 +230,7 @@ private fun MenuSheetBody(tab: Tab?, onAction: (MenuAction) -> Unit, onDismiss: 
                 },
                 Triple(Sym.PictureAsPdf, "PDF".t) { onAction(MenuAction.Pdf) },
                 Triple(Sym.Print, "Print".t) { onAction(MenuAction.Print) },
-            ), height = 70.dp, iconSize = 24.dp, container = cs.surfaceContainerHigh, topRow = false, bottomRow = false,
+            ), height = 58.dp, iconSize = 20.dp, container = cs.surfaceContainerHigh, topRow = false, bottomRow = false,
         )
         Spacer(Modifier.height(2.dp))
         ConnectedRow(
@@ -240,7 +240,7 @@ private fun MenuSheetBody(tab: Tab?, onAction: (MenuAction) -> Unit, onDismiss: 
                 Triple(Sym.ContentCopy, "Duplicate".t) { onAction(MenuAction.Duplicate) },
                 Triple(Sym.History, "Reopen".t) { onAction(MenuAction.Reopen) },
             ),
-            selected = { it == 0 && tab?.reader == true }, height = 70.dp, iconSize = 24.dp, container = cs.surfaceContainerHigh, topRow = false,
+            selected = { it == 0 && tab?.reader == true }, height = 58.dp, iconSize = 20.dp, container = cs.surfaceContainerHigh, topRow = false,
         )
         // ---- Add-on buttons: uBlock Origin's panel and whatever else the installed add-ons offer
         AddonButtons(tab, onRun = onDismiss)
@@ -311,7 +311,7 @@ private fun QuickToolDialog(tools: Map<String, QuickTool>, quick: List<String>, 
 private fun HoldButton(enabled: Boolean, onClick: () -> Unit, onHold: () -> Unit, content: @Composable () -> Unit) {
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     Box(
-        Modifier.size(48.dp).clip(CircleShape).combinedClickable(
+        Modifier.size(40.dp).clip(CircleShape).combinedClickable(
             enabled = enabled,
             onClick = onClick,
             onLongClick = { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onHold() },
@@ -332,8 +332,8 @@ private fun MenuRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(latchCorner(16.dp)))
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(latchCorner(14.dp)))
             .then(
                 when {
                     onClick == null -> Modifier
@@ -341,13 +341,13 @@ private fun MenuRow(
                     else -> Modifier.clickable(enabled = enabled, onClick = onClick)
                 }
             )
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MIcon(icon, null, Modifier.size(26.dp))
-        Spacer(Modifier.width(20.dp))
+        MIcon(icon, null, Modifier.size(22.dp))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleLarge)
+            Text(title, style = MaterialTheme.typography.titleMedium)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) Box { Row(verticalAlignment = Alignment.CenterVertically) { trailing() } }

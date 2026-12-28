@@ -11,12 +11,11 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import dev.latch.browser.PwaActivity
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.URI
-import java.net.URL
 import java.util.UUID
 
 /** A web app manifest that can be installed as a standalone Latch app. */
@@ -84,7 +83,7 @@ object PwaManifest {
         return runCatching { URI(base).resolve(value).toString() }.getOrNull()
     }
 
-    /** The biggest usable icon, preferring a normal square PNG. */
+    /** The biggest usable icon, preferring a normal square PNG (bitmaps only: an SVG icon can't be decoded). */
     private fun bestIcon(base: String, icons: JSONArray?): String? {
         if (icons == null) return null
         var best: String? = null
@@ -93,11 +92,12 @@ object PwaManifest {
             val o = icons.optJSONObject(i) ?: continue
             val src = resolve(base, str(o, "src")) ?: continue
             if (!src.startsWith("http")) continue
+            val type = str(o, "type")
+            if (type.contains("svg", true) || src.substringBefore('?').endsWith(".svg", true)) continue
             val sizes = str(o, "sizes").split(' ').mapNotNull {
                 val p = it.lowercase().split('x')
                 if (p.size == 2) p[0].toIntOrNull() else if (it.endsWith("any")) 512 else null
             }.maxOrNull() ?: 0
-            val type = str(o, "type")
             val score = sizes + if (type.contains("png", true) || src.contains(".png", true)) 32 else 0
             if (score > bestSize) { bestSize = score; best = src }
         }
@@ -201,21 +201,30 @@ object Pwas {
 
     fun shareTargets(): List<Pwa> = installed.filter { it.shareTarget != null }
 
-    fun launch(ctx: Context, pwa: Pwa, url: String? = null, formHtml: String? = null) {
+    /** Unique per-app document URI so each installed web app gets its own task in Recents. */
+    fun documentUri(pwa: Pwa): Uri = Uri.parse("latch-pwa://${pwa.id}")
+
+    /** Intent that opens [pwa] in a standalone task of its own, separate from the browser's tabs. */
+    fun launchIntent(ctx: Context, pwa: Pwa, url: String? = null, formHtml: String? = null): Intent {
         val i = Intent(ctx, PwaActivity::class.java)
             .setAction(Intent.ACTION_VIEW)
+            .setData(documentUri(pwa))
             .putExtra(PwaActivity.EXTRA_ID, pwa.id)
         url?.let { i.putExtra(PwaActivity.EXTRA_URL, it) }
         formHtml?.let { i.putExtra(PwaActivity.EXTRA_FORM_HTML, it) }
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        ctx.startActivity(i)
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        return i
+    }
+
+    fun launch(ctx: Context, pwa: Pwa, url: String? = null, formHtml: String? = null) {
+        runCatching { ctx.startActivity(launchIntent(ctx, pwa, url, formHtml)) }
     }
 
     /**
      * Stores the app (replacing an older copy with the same start URL), downloads its icon in the
      * background, and asks the launcher to pin a shortcut. Callback runs on the main thread.
      */
-    fun install(ctx: Context, draft: Pwa, onDone: (Pwa?, Throwable?) -> Unit) {
+    fun install(ctx: Context, draft: Pwa, fallbackIconUrl: String? = null, onDone: (Pwa?, Throwable?) -> Unit) {
         init(ctx)
         val old = byStartUrl(draft.startUrl)
         val pwa = draft.copy(id = old?.id ?: draft.id, iconFile = old?.iconFile)
@@ -224,83 +233,47 @@ object Pwas {
             if (at >= 0) installed[at] = pwa else installed.add(pwa)
         } else installed.add(pwa)
         save()
-        val iconUrl = draft.iconUrl
-        if (iconUrl == null) { addShortcut(ctx, pwa); onDone(pwa, null); return }
+        val host = runCatching { URI(pwa.startUrl).host }.getOrNull().orEmpty()
         kotlin.concurrent.thread(name = "latch-pwa-icon") {
-            val file = runCatching { downloadIcon(ctx, pwa.id, iconUrl) }.getOrNull()
+            val file = runCatching { downloadIcon(ctx, pwa.id, draft.iconUrl, host, fallbackIconUrl) }.getOrNull()
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                val latest = byId(pwa.id)
-                if (latest != null && file != null) {
-                    val updated = latest.copy(iconFile = file.absolutePath)
+                val latest = byId(pwa.id) ?: pwa
+                val updated = if (file != null) latest.copy(iconFile = file.absolutePath) else latest
+                if (updated !== latest) {
                     val i = installed.indexOf(latest)
                     if (i >= 0) installed[i] = updated
                     save()
-                    addShortcut(ctx, updated)
-                    onDone(updated, null)
-                } else {
-                    addShortcut(ctx, latest ?: pwa)
-                    onDone(latest ?: pwa, null)
                 }
+                val pinned = addShortcut(ctx, updated)
+                if (pinned) onDone(updated, null)
+                else onDone(updated, IllegalStateException("Your launcher wouldn't add the shortcut"))
             }
         }
     }
 
-    private fun downloadIcon(ctx: Context, id: String, url: String): File? {
+    private fun downloadIcon(ctx: Context, id: String, iconUrl: String?, host: String, fallbackIconUrl: String?): File? {
+        val bmp = runBlocking { SiteIcons.load(iconUrl, host, fallbackIconUrl, 192) } ?: return null
         val dir = File(ctx.filesDir, "pwa").apply { mkdirs() }
         val out = File(dir, "$id.png")
-        var target = URL(url)
-        var conn: HttpURLConnection
-        while (true) {
-            conn = (target.openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false
-                connectTimeout = 12_000
-                readTimeout = 15_000
-                setRequestProperty("User-Agent", "Latch/${dev.latch.browser.BuildConfig.VERSION_NAME}")
-            }
-            val code = conn.responseCode
-            if (code in 300..399) {
-                target = URL(target, conn.getHeaderField("Location") ?: return null)
-                conn.disconnect(); continue
-            }
-            if (code != 200) return null
-            break
-        }
-        return try {
-            val all = conn.inputStream.use { it.readBytes() }
-            val bytes = if (all.size > 4 * 1024 * 1024) all.copyOf(4 * 1024 * 1024) else all
-            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-            out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            bmp.recycle()
-            out
-        } catch (_: Throwable) {
-            null
-        } finally {
-            conn.disconnect()
-        }
+        val tmp = File(dir, "$id.png.tmp")
+        out.parentFile?.mkdirs()
+        val ok = runCatching { tmp.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }; tmp.renameTo(out) }.getOrDefault(false)
+        if (!ok) tmp.delete()
+        return out.takeIf { ok && it.exists() }
     }
 
-    private fun addShortcut(ctx: Context, pwa: Pwa) {
-        val intent = Intent(ctx, PwaActivity::class.java)
-            .setAction(Intent.ACTION_VIEW)
-            .putExtra(PwaActivity.EXTRA_ID, pwa.id)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-        val icon = pwa.iconFile?.takeIf { File(it).exists() }
-            ?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
-            ?.let { IconCompat.createWithBitmap(it) }
-            ?: IconCompat.createWithResource(ctx, dev.latch.browser.R.mipmap.ic_launcher)
+    private fun addShortcut(ctx: Context, pwa: Pwa): Boolean {
+        val bitmap = pwa.iconFile?.takeIf { File(it).exists() }?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
+            ?: SiteIcons.monogram(pwa.shortName.ifBlank { pwa.name }, SiteIcons.colorFor(pwa.name))
+        val intent = launchIntent(ctx, pwa)
         val shortcut = ShortcutInfoCompat.Builder(ctx, pwa.id)
             .setShortLabel(pwa.shortName)
             .setLongLabel(pwa.name)
-            .setIcon(icon)
+            .setIcon(IconCompat.createWithBitmap(bitmap))
             .setIntent(intent)
+            .setLongLived(true)
             .build()
-        runCatching {
-            if (ShortcutManagerCompat.isRequestPinShortcutSupported(ctx)) {
-                ShortcutManagerCompat.requestPinShortcut(ctx, shortcut, null)
-            } else {
-                ShortcutManagerCompat.pushDynamicShortcut(ctx, shortcut)
-            }
-        }
+        return SiteIcons.pinShortcut(ctx, shortcut, intent, bitmap)
     }
 
     fun uninstall(ctx: Context, pwa: Pwa) {

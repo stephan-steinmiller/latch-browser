@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.latch.browser.data.Prefs
 
@@ -96,21 +97,35 @@ fun isAppDark(): Boolean = when {
 }
 
 private val base = Typography()
+// One compact, consistent type scale. Material's defaults run from 57sp to 11sp; the biggest steps are
+// pulled in so headings, sheets and cards sit at the same visual weight as body text, and the UI scale
+// setting moves everything together instead of only the oversized headers.
 private val LatchType = Typography(
-    displayLarge = base.displayLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.5).sp),
-    displayMedium = base.displayMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp),
-    displaySmall = base.displaySmall.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp),
-    headlineLarge = base.headlineLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp),
-    headlineMedium = base.headlineMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
-    headlineSmall = base.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-    titleLarge = base.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-    titleMedium = base.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-    titleSmall = base.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-    bodyLarge = base.bodyLarge, bodyMedium = base.bodyMedium, bodySmall = base.bodySmall,
-    labelLarge = base.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-    labelMedium = base.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-    labelSmall = base.labelSmall,
+    displayLarge = base.displayLarge.copy(fontSize = 44.sp, lineHeight = 50.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-1.0).sp),
+    displayMedium = base.displayMedium.copy(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.7).sp),
+    displaySmall = base.displaySmall.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
+    headlineLarge = base.headlineLarge.copy(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
+    headlineMedium = base.headlineMedium.copy(fontSize = 23.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+    headlineSmall = base.headlineSmall.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+    titleLarge = base.titleLarge.copy(fontSize = 19.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold),
+    titleMedium = base.titleMedium.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+    titleSmall = base.titleSmall.copy(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
+    bodyLarge = base.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
+    bodyMedium = base.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = base.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+    labelLarge = base.labelLarge.copy(fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold),
+    labelMedium = base.labelMedium.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold),
+    labelSmall = base.labelSmall.copy(fontSize = 11.sp, lineHeight = 15.sp),
 )
+
+/** Shared chrome sizes so the bars, buttons and icons keep one rhythm instead of drifting per screen. */
+val LatchBarHeight = 64.dp
+val LatchSwitcherFooter = 64.dp
+
+const val UI_SCALE_MIN = 0.6f
+const val UI_SCALE_MAX = 1.4f
+const val TEXT_SCALE_MIN = 0.7f
+const val TEXT_SCALE_MAX = 1.6f
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -127,8 +142,8 @@ fun LatchTheme(content: @Composable () -> Unit) {
     // Latch's own text and layout scale independently of the system: text size moves fontScale, display size
     // moves density (padding, bars, cards). Website text is Gecko's, and still follows page zoom.
     val base = LocalDensity.current
-    val textScale = Prefs.uiTextScale.coerceIn(0.8f, 1.5f)
-    val displayScale = Prefs.uiScale.coerceIn(0.85f, 1.15f)
+    val textScale = Prefs.uiTextScale.coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX)
+    val displayScale = Prefs.uiScale.coerceIn(UI_SCALE_MIN, UI_SCALE_MAX)
     val scaled = remember(base, textScale, displayScale) {
         Density(
             density = base.density * displayScale,
