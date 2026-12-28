@@ -110,6 +110,7 @@ import dev.latch.browser.data.Prefs
 import dev.latch.browser.data.Space
 import dev.latch.browser.browser.Tab
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -149,6 +150,28 @@ internal fun HeroOverlay(bitmap: ImageBitmap, rect: Rect, corner: Dp, elevation:
     }
 }
 
+/** Reads the hero progress in its own small composition so the whole switcher never recomposes per frame. */
+@Composable
+private fun MorphHero(
+    bitmap: ImageBitmap,
+    from: Rect,
+    to: Rect,
+    progress: () -> Float,
+    startCorner: Dp,
+    endCorner: Dp,
+    startElevation: Dp,
+    endElevation: Dp,
+) {
+    val p = progress().coerceIn(0f, 1f)
+    val rect = if (from == to) from else lerpRect(from, to, p)
+    HeroOverlay(
+        bitmap = bitmap,
+        rect = rect,
+        corner = startCorner + (endCorner - startCorner) * p,
+        elevation = startElevation + (endElevation - startElevation) * p,
+    )
+}
+
 @Composable
 fun TabSwitcher(
     onClose: () -> Unit,
@@ -158,14 +181,18 @@ fun TabSwitcher(
     openHero: ImageBitmap? = null,
     heroStartRect: Rect = Rect.Zero,
     onHeroDone: () -> Unit = {},
+    interactive: Boolean = false,
+    interactiveProgress: () -> Float = { 1f },
 ) {
     val cs = MaterialTheme.colorScheme
     var privateMode by rememberSaveable { mutableStateOf(Browser.current?.private == true) }
     // Shared-element entrance: the page we came from shrinks into the focused card.
-    val enter = remember { mutableFloatStateOf(if (openHero != null) 0f else 1f) }
-    var entering by remember { mutableStateOf(openHero != null) }
-    var enterHero by remember { mutableStateOf(openHero) }
+    val enter = remember { mutableFloatStateOf(if (openHero != null && !interactive) 0f else 1f) }
+    var entering by remember { mutableStateOf(openHero != null && !interactive) }
+    var enterHero by remember { mutableStateOf(if (interactive) null else openHero) }
     var focusedCardRect by remember { mutableStateOf<Rect?>(null) }
+    var heroNeedsTarget by remember { mutableStateOf(openHero != null) }
+    var interactiveSettled by remember { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var newSpace by remember { mutableStateOf(false) }
@@ -184,22 +211,42 @@ fun TabSwitcher(
 
     // Entrance transition: wait for the focused card to have bounds, then shrink the page snapshot into it
     // while the switcher backdrop and other cards fade in.
-    LaunchedEffect(openHero, list.isEmpty()) {
+    LaunchedEffect(openHero, list.isEmpty(), interactive) {
+        if (interactive) {
+            enterHero = null
+            entering = false
+            enter.floatValue = 1f
+            if (openHero == null || list.isEmpty() || list.none { it.id == Browser.currentId }) {
+                heroNeedsTarget = false
+                interactiveSettled = true
+                onHeroDone()
+                return@LaunchedEffect
+            }
+            // The drag (or its settle animation) drives the hero; finish once it reaches the card.
+            snapshotFlow { interactiveProgress().coerceIn(0f, 1f) }.filter { it >= 0.999f }.first()
+            interactiveSettled = true
+            heroNeedsTarget = false
+            onHeroDone()
+            return@LaunchedEffect
+        }
         if (openHero == null) {
             enterHero = null
             entering = false
+            heroNeedsTarget = false
             enter.floatValue = 1f
             return@LaunchedEffect
         }
         if (list.isEmpty() || list.none { it.id == Browser.currentId }) {
             enterHero = null
             entering = false
+            heroNeedsTarget = false
             enter.floatValue = 1f
             onHeroDone()
             return@LaunchedEffect
         }
         enterHero = openHero
         entering = true
+        heroNeedsTarget = true
         enter.floatValue = 0f
         val target = withTimeoutOrNull(220) {
             androidx.compose.runtime.withFrameNanos { }
@@ -208,6 +255,7 @@ fun TabSwitcher(
         if (target == null) {
             enterHero = null
             entering = false
+            heroNeedsTarget = false
             enter.floatValue = 1f
             onHeroDone()
             return@LaunchedEffect
@@ -217,6 +265,7 @@ fun TabSwitcher(
         }
         enterHero = null
         entering = false
+        heroNeedsTarget = false
         onHeroDone()
     }
 
@@ -235,8 +284,20 @@ fun TabSwitcher(
         val screenW = maxWidth.value
         // Remembered between visits; until the user picks one, tablets get the grid and phones the cards.
         val grid = when (Prefs.tabView) { 1 -> false; 2 -> true; else -> screenW >= 600 }
+        // Deferred alpha reads keep the backdrop and controls out of per-frame recomposition during the
+        // entrance transition, and remove the offscreen layer once everything is settled.
+        val entranceActive = if (interactive) !interactiveSettled else entering
+        val entranceAlpha: () -> Float = if (interactive) {
+            { interactiveProgress().coerceIn(0f, 1f) }
+        } else {
+            { enter.floatValue.coerceIn(0f, 1f) }
+        }
 
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = enter.floatValue }) {
+        Box(
+            Modifier.fillMaxSize().then(
+                if (entranceActive) Modifier.graphicsLayer { alpha = entranceAlpha() } else Modifier,
+            ),
+        ) {
             Box(
                 Modifier.fillMaxSize().background(
                     Brush.verticalGradient(
@@ -268,7 +329,7 @@ fun TabSwitcher(
         Column(
             Modifier
                 .fillMaxSize()
-                .then(if (entering) Modifier.graphicsLayer { alpha = enter.floatValue } else Modifier)
+                .then(if (entranceActive) Modifier.graphicsLayer { alpha = entranceAlpha() } else Modifier)
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
@@ -350,7 +411,8 @@ fun TabSwitcher(
                                 onCloseTab = { Browser.close(t, wake = false) },
                                 space = spaceOf(t),
                                 onMoveSpace = if (Prefs.spaces.isEmpty()) null else ({ moveTab = t }),
-                                onCardBounds = if (t.id == Browser.currentId) ({ focusedCardRect = it }) else null,
+                                onCardBounds = if (t.id == Browser.currentId && heroNeedsTarget) ({ focusedCardRect = it }) else null,
+                                heroPreview = if (t.id == Browser.currentId) openHero else null,
                             )
                         }
                     }
@@ -400,6 +462,33 @@ fun TabSwitcher(
                     )
                     val stackMode = Prefs.tabStackOrder
                     val selectedOnTop = stackMode == 1
+                    // Fan spacing for the left/right stacking modes: the card furthest from the topmost end
+                    // tucks in progressively closer, like a deck spread out from right to left (or left to right).
+                    val fanStep = cardWidth * 0.78f
+                    val fanX: FloatArray? = remember(list.size, stackMode, cardWidth) {
+                        if (selectedOnTop || list.size < 2) null else {
+                            val ratio = 0.55f
+                            val xs = FloatArray(list.size)
+                            if (stackMode == 0) {
+                                // Rightmost on top: full gap near the right, shrinking toward the left.
+                                xs[list.size - 1] = 0f
+                                var gap = fanStep
+                                for (i in list.size - 2 downTo 0) {
+                                    xs[i] = xs[i + 1] - gap
+                                    gap *= ratio
+                                }
+                            } else {
+                                // Leftmost on top: full gap near the left, shrinking toward the right.
+                                xs[0] = 0f
+                                var gap = fanStep
+                                for (i in 1 until list.size) {
+                                    xs[i] = xs[i - 1] + gap
+                                    gap *= ratio
+                                }
+                            }
+                            xs
+                        }
+                    }
                     HorizontalPager(
                         state = pager,
                         pageSize = PageSize.Fixed(cardWidth.dp),
@@ -421,6 +510,18 @@ fun TabSwitcher(
                             // The swipe position is read in the layer, not in composition: swiping only redraws the
                             // cards instead of recomposing every one of them on every frame.
                             Modifier.fillMaxSize()
+                                .offset {
+                                    val xs = fanX
+                                    if (xs == null || list.size < 2) IntOffset.Zero else {
+                                        val focus = (pager.currentPage + pager.currentPageOffsetFraction)
+                                            .coerceIn(0f, (list.size - 1).toFloat())
+                                        val i0 = focus.toInt().coerceIn(0, list.size - 1)
+                                        val i1 = (i0 + 1).coerceAtMost(list.size - 1)
+                                        val xf = xs[i0] + (xs[i1] - xs[i0]) * (focus - i0)
+                                        val txDp = (xs[page] - page * fanStep) - (xf - focus * fanStep)
+                                        IntOffset((txDp * density).roundToInt(), 0)
+                                    }
+                                }
                                 .zIndex(stackZ)
                                 .graphicsLayer {
                                     if (selectedOnTop) {
@@ -439,7 +540,8 @@ fun TabSwitcher(
                                 onCloseTab = { Browser.close(t, wake = false) },
                                 space = spaceOf(t),
                                 onMoveSpace = if (Prefs.spaces.isEmpty()) null else ({ moveTab = t }),
-                                onCardBounds = if (t.id == Browser.currentId) ({ focusedCardRect = it }) else null,
+                                onCardBounds = if (t.id == Browser.currentId && heroNeedsTarget) ({ focusedCardRect = it }) else null,
+                                heroPreview = if (t.id == Browser.currentId) openHero else null,
                             )
                         }
                     }
@@ -474,20 +576,36 @@ fun TabSwitcher(
         }
 
         // Page snapshot shrinking into the focused card during the entrance transition.
-        val hero = enterHero
-        val target = focusedCardRect
-        if (hero != null) {
-            val p = enter.floatValue
-            if (target != null) {
-                HeroOverlay(
+        if (interactive) {
+            if (!interactiveSettled && openHero != null) {
+                val target = focusedCardRect
+                if (target != null) {
+                    MorphHero(
+                        bitmap = openHero,
+                        from = heroStartRect,
+                        to = target,
+                        progress = interactiveProgress,
+                        startCorner = 0.dp,
+                        endCorner = latchCorner(28.dp),
+                        startElevation = 0.dp,
+                        endElevation = 12.dp,
+                    )
+                }
+            }
+        } else {
+            val hero = enterHero
+            if (hero != null) {
+                val target = focusedCardRect
+                MorphHero(
                     bitmap = hero,
-                    rect = lerpRect(heroStartRect, target, p),
-                    corner = latchCorner(28.dp) * p,
-                    elevation = 12.dp * p,
+                    from = heroStartRect,
+                    to = target ?: heroStartRect,
+                    progress = { enter.floatValue },
+                    startCorner = 0.dp,
+                    endCorner = latchCorner(28.dp),
+                    startElevation = 0.dp,
+                    endElevation = 12.dp,
                 )
-            } else if (p < 0.5f) {
-                // Target card has not been measured yet: keep the page snapshot exactly over the page area.
-                HeroOverlay(bitmap = hero, rect = heroStartRect, corner = 0.dp, elevation = 0.dp)
             }
         }
     }
@@ -788,6 +906,7 @@ private fun TabCard(
     space: Space? = null,
     onMoveSpace: (() -> Unit)? = null,
     onCardBounds: ((Rect) -> Unit)? = null,
+    heroPreview: ImageBitmap? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val drag = remember { Animatable(0f) }
@@ -802,15 +921,15 @@ private fun TabCard(
     val cardScale = animateFloatAsState(if (!compact || selected) 1f else 0.97f, tween(160), label = "tabScale")
     val openDistance = with(density) { (if (compact) 64.dp else 96.dp).toPx() }
     val closeDistance = with(density) { (if (compact) 72.dp else 96.dp).toPx() }
-    var cardBounds by remember { mutableStateOf(Rect.Zero) }
+    val cardBounds = remember { arrayOf(Rect.Zero) }
     // Previews live on disk and are read in when a card comes into view; only a handful stay decoded.
     val version = t.thumbVersion
     var thumb by remember(t.id) { mutableStateOf(dev.latch.browser.data.SessionStore.cachedThumb(t.id)) }
     androidx.compose.runtime.LaunchedEffect(t.id, version) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.latch.browser.data.SessionStore.loadThumb(t.id) }?.let { thumb = it }
     }
-    val shown = thumb
-    val openCurrent by androidx.compose.runtime.rememberUpdatedState(newValue = { onOpen(shown, cardBounds) })
+    val shown: ImageBitmap? = heroPreview ?: thumb
+    val openCurrent by androidx.compose.runtime.rememberUpdatedState(newValue = { onOpen(shown, cardBounds[0]) })
     Column(
         modifier
             .offset { IntOffset(0, drag.value.roundToInt()) }
@@ -853,8 +972,8 @@ private fun TabCard(
         Box(
             (if (compact) Modifier.fillMaxWidth().aspectRatio(0.72f) else Modifier.fillMaxWidth().aspectRatio(0.54f))
                 .onGloballyPositioned {
-                    cardBounds = it.boundsInRoot()
-                    onCardBounds?.invoke(cardBounds)
+                    cardBounds[0] = it.boundsInRoot()
+                    onCardBounds?.invoke(cardBounds[0])
                 },
         ) {
         Surface(

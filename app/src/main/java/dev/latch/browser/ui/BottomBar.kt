@@ -71,20 +71,24 @@ fun BottomBar(
     onSwipeDrag: (Float) -> Unit = {},
     onSwipeEnd: (Float, Float) -> Unit = { _, _ -> },
     onSwipeCancel: () -> Unit = {},
+    onUpDrag: (Float) -> Unit = {},
+    onUpEnd: (Float, Float) -> Unit = { _, _ -> },
+    onUpCancel: () -> Unit = {},
     hidden: () -> Float = { 0f },
     onBarHeight: (Int) -> Unit = {},
-    onSwipeUp: () -> Unit = onMenu,
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
     val private = tab?.private == true
     val solid = if (private) cs.tertiaryContainer else cs.surfaceContainer
     // The bar's callbacks are read at gesture time, so a changed setting takes effect without restarting the gesture.
-    val swipeUpAction by androidx.compose.runtime.rememberUpdatedState(onSwipeUp)
     val menuAction by androidx.compose.runtime.rememberUpdatedState(onMenu)
     val dragAction by androidx.compose.runtime.rememberUpdatedState(onSwipeDrag)
     val endAction by androidx.compose.runtime.rememberUpdatedState(onSwipeEnd)
     val cancelAction by androidx.compose.runtime.rememberUpdatedState(onSwipeCancel)
+    val upDragAction by androidx.compose.runtime.rememberUpdatedState(onUpDrag)
+    val upEndAction by androidx.compose.runtime.rememberUpdatedState(onUpEnd)
+    val upCancelAction by androidx.compose.runtime.rememberUpdatedState(onUpCancel)
     val nudge = remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     var nudgeJob by remember { mutableStateOf<Job?>(null) }
@@ -99,9 +103,8 @@ fun BottomBar(
             // recomposing its buttons and progress indicator for every intermediate color.
             .drawBehind { drawRect(bg.value) }
             .pointerInput(Unit) {
-                val upDistance = 48.dp.toPx()
                 var dx = 0f; var dy = 0f; var axis = 0
-                var lastTime = 0L; var lastDx = 0f; var vx = 0f
+                var lastTime = 0L; var lastDx = 0f; var lastDy = 0f; var vx = 0f; var vy = 0f
                 fun settleNudge() {
                     nudgeJob?.cancel()
                     nudgeJob = scope.launch {
@@ -113,20 +116,24 @@ fun BottomBar(
                 detectDragGestures(
                     onDragStart = {
                         nudgeJob?.cancel(); nudgeJob = null
-                        dx = 0f; dy = 0f; axis = 0; lastDx = 0f; vx = 0f; lastTime = System.nanoTime()
+                        dx = 0f; dy = 0f; axis = 0; lastDx = 0f; lastDy = 0f; vx = 0f; vy = 0f; lastTime = System.nanoTime()
                     },
                     onDragEnd = {
+                        val now = System.nanoTime()
+                        if ((now - lastTime) / 1_000_000L > 90L) { vx = 0f; vy = 0f }
                         if (axis == 1) {
                             endAction(dx, vx)
                             settleNudge()
-                        } else if (dy < -upDistance && abs(dy) > abs(dx)) {
-                            swipeUpAction()
+                        } else if (axis == 2) {
+                            upEndAction(dy, vy)
                         }
                     },
                     onDragCancel = {
                         if (axis == 1) {
                             cancelAction()
                             settleNudge()
+                        } else if (axis == 2) {
+                            upCancelAction()
                         }
                     },
                 ) { change, drag ->
@@ -141,6 +148,13 @@ fun BottomBar(
                         lastDx = dx; lastTime = now
                         dragAction(dx)
                         nudge.floatValue = (dx * 0.25f).coerceIn(-22f * density, 22f * density)
+                    } else if (axis == 2) {
+                        // Track the vertical swipe live as well, so the tab overview can follow the finger.
+                        val now = System.nanoTime()
+                        val dtMs = ((now - lastTime).coerceAtLeast(1_000_000L)) / 1_000_000f
+                        vy = (dy - lastDy) * 1000f / dtMs
+                        lastDy = dy; lastTime = now
+                        upDragAction(dy)
                     }
                 }
             }

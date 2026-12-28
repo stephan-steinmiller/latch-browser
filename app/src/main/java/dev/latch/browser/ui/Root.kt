@@ -135,6 +135,11 @@ fun LatchRoot(activity: MainActivity) {
     var closeHero by remember { mutableStateOf<CloseHero?>(null) }
     val closeHeroProgress = remember { mutableFloatStateOf(0f) }
     var closeHeroJob by remember { mutableStateOf<Job?>(null) }
+    // Interactive swipe-up from the bottom bar: the overview hero follows the finger while dragging.
+    val swipeUpProgress = remember { mutableFloatStateOf(0f) }
+    var interactiveSwitcher by remember { mutableStateOf(false) }
+    var swipeUpStarted by remember { mutableStateOf(false) }
+    var swipeUpSettleJob by remember { mutableStateOf<Job?>(null) }
     val settingsScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     var finding by remember { mutableStateOf(false) }
     var gecko by remember { mutableStateOf<GeckoView?>(null) }
@@ -242,7 +247,14 @@ fun LatchRoot(activity: MainActivity) {
     // The switcher only moves focus; the page behind it must not open a sleeping session for a card the user is
     // still browsing. Once the switcher is gone, open whatever card ended up focused.
     LaunchedEffect(switcher) {
-        if (!switcher) Browser.wakeCurrent()
+        if (!switcher) {
+            swipeUpSettleJob?.cancel(); swipeUpSettleJob = null
+            swipeUpStarted = false
+            interactiveSwitcher = false
+            swipeUpProgress.floatValue = 0f
+            switcherHero = null
+            Browser.wakeCurrent()
+        }
     }
 
     // Live bottom-bar tab swipe: while dragging, the page follows the finger; on release it either
@@ -317,11 +329,34 @@ fun LatchRoot(activity: MainActivity) {
 
     fun openSwitcher() {
         dev.latch.browser.Perf.mark("switcherTap")
+        swipeUpSettleJob?.cancel(); swipeUpSettleJob = null
+        swipeUpStarted = false
+        interactiveSwitcher = false
+        swipeUpProgress.floatValue = 0f
         captureThen({ bitmap ->
             switcherHero = bitmap
             switcher = true
             dev.latch.browser.Perf.mark("switcherOpen")
         })
+    }
+
+    fun settleInteractiveSwipe(open: Boolean) {
+        swipeUpSettleJob?.cancel()
+        val from = swipeUpProgress.floatValue.coerceIn(0f, 1f)
+        val to = if (open) 1f else 0f
+        val duration = (if (open) 260 - 100 * from else 190 * (0.55f + from)).roundToInt().coerceIn(110, 280)
+        swipeUpSettleJob = swipeScope.launch {
+            animate(from, to, animationSpec = tween(duration, easing = FastOutSlowInEasing)) { value, _ ->
+                swipeUpProgress.floatValue = value
+            }
+            swipeUpStarted = false
+            if (!open) {
+                switcher = false
+                switcherHero = null
+                interactiveSwitcher = false
+                swipeUpProgress.floatValue = 0f
+            }
+        }
     }
 
     fun menuAction(a: MenuAction) {
@@ -550,7 +585,61 @@ fun LatchRoot(activity: MainActivity) {
                 onNew = { openNew(tab?.private == true) },
                 onNewLong = { sheet = Sheet.Search(private = true) },
                 onMenu = { sheet = Sheet.Menu },
-                onSwipeUp = { if (Prefs.barSwipeUp == 1) openSwitcher() else sheet = Sheet.Menu },
+                onUpDrag = { dy ->
+                    val canStart = Prefs.barSwipeUp == 1 && Prefs.interactiveSwipeUp && tab != null &&
+                        sheet == null && screen == Screen.None && !switching && !swipeActive && !finding
+                    if (canStart && (swipeUpStarted || !switcher)) {
+                        if (!swipeUpStarted) {
+                            swipeUpStarted = true
+                            // Capture the page now (off the main thread) and start the interactive overview as soon
+                            // as the snapshot is ready; progress is then driven by the finger.
+                            captureThen({ bitmap ->
+                                if (swipeUpStarted && !switcher) {
+                                    if (bitmap != null) {
+                                        switcherHero = bitmap
+                                        interactiveSwitcher = true
+                                        switcher = true
+                                    } else {
+                                        swipeUpStarted = false
+                                    }
+                                }
+                            })
+                        }
+                        val full = with(density) { 240.dp.toPx() }
+                        swipeUpProgress.floatValue = (-dy / full).coerceIn(0f, 0.98f)
+                    }
+                },
+                onUpEnd = { dy, vy ->
+                    val distance = with(density) { 48.dp.toPx() }
+                    val fast = vy < -with(density) { 520.dp.toPx() }
+                    if (Prefs.barSwipeUp == 1) {
+                        if (swipeUpStarted) {
+                            if (!switcher) {
+                                // Snapshot was still pending when the finger lifted.
+                                val p = swipeUpProgress.floatValue
+                                swipeUpStarted = false
+                                interactiveSwitcher = false
+                                swipeUpProgress.floatValue = 0f
+                                if (p >= 0.28f || fast) openSwitcher()
+                            } else {
+                                settleInteractiveSwipe(open = swipeUpProgress.floatValue >= 0.28f || fast)
+                            }
+                        } else if (dy < -distance) {
+                            openSwitcher()
+                        }
+                    } else if (dy < -distance) {
+                        sheet = Sheet.Menu
+                    }
+                },
+                onUpCancel = {
+                    if (swipeUpStarted) {
+                        if (switcher) settleInteractiveSwipe(open = false) else {
+                            swipeUpStarted = false
+                            interactiveSwitcher = false
+                            swipeUpProgress.floatValue = 0f
+                        }
+                    }
+                },
                 onSwipeDrag = { dx ->
                     val cur = Browser.current
                     val list = Browser.tabs.filter { it.profileId == Prefs.activeProfileId && it.private == (cur?.private == true) }
@@ -630,7 +719,8 @@ fun LatchRoot(activity: MainActivity) {
                 },
                 openHero = switcherHero,
                 heroStartRect = pageRect.value,
-                onHeroDone = { switcherHero = null },
+                interactive = interactiveSwitcher,
+                interactiveProgress = { swipeUpProgress.floatValue },
             )
         }
 
