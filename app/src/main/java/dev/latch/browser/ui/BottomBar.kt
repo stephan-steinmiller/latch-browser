@@ -27,7 +27,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -129,51 +128,54 @@ fun BottomBar(
                 )
             }
         }
+        // Three equal zones: the tabs and menu buttons sit centred in the space on either side of the
+        // new-tab pill instead of being pushed out to the screen edges.
         Row(
             Modifier.fillMaxWidth().height(LatchBarHeight).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             // Tabs button: tap for the switcher, long-press to close, swipe sideways to flick through tabs
             // (one tab per ~36dp of travel, with a haptic tick, the icon following the finger).
             val haptics = LocalHapticFeedback.current
             val nudge = remember { Animatable(0f) }
             val scope = rememberCoroutineScope()
-            Box(
-                Modifier
-                    .size(48.dp)
-                    .pointerInput(Unit) {
-                        val step = 36.dp.toPx()
-                        var acc = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { acc = 0f },
-                            onDragEnd = { scope.launch { nudge.animateTo(0f, spring(dampingRatio = 0.5f)) } },
-                            onDragCancel = { scope.launch { nudge.animateTo(0f) } },
-                        ) { change, dx ->
-                            change.consume()
-                            acc += dx
-                            scope.launch { nudge.snapTo((nudge.value + dx * 0.35f).coerceIn(-18f * density, 18f * density)) }
-                            if (abs(acc) >= step) {
-                                onSwipe(if (acc < 0) 1 else -1)
-                                haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                acc = 0f
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .pointerInput(Unit) {
+                            val step = 36.dp.toPx()
+                            var acc = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { acc = 0f },
+                                onDragEnd = { scope.launch { nudge.animateTo(0f, spring(dampingRatio = 0.5f)) } },
+                                onDragCancel = { scope.launch { nudge.animateTo(0f) } },
+                            ) { change, dx ->
+                                change.consume()
+                                acc += dx
+                                scope.launch { nudge.snapTo((nudge.value + dx * 0.35f).coerceIn(-18f * density, 18f * density)) }
+                                if (abs(acc) >= step) {
+                                    onSwipe(if (acc < 0) 1 else -1)
+                                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    acc = 0f
+                                }
                             }
                         }
-                    }
-                    .clip(CircleShape)
-                    .combinedClickable(onClickLabel = "Show tabs", onLongClickLabel = "Close this tab", onClick = onTabs, onLongClick = onTabsLong)
-                    .clearAndSetSemantics {
-                        role = androidx.compose.ui.semantics.Role.Button
-                        contentDescription = if (tabCount == 1) "Tabs, 1 open" else "Tabs, $tabCount open"
-                        onClick("Show tabs") { onTabs(); true }
-                        onLongClick("Close this tab") { onTabsLong(); true }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                TabsGlyph(
-                    tabCount, tint = if (private) cs.onTertiaryContainer else cs.onSurfaceVariant,
-                    modifier = Modifier.offset { IntOffset(nudge.value.roundToInt(), 0) },
-                )
+                        .clip(CircleShape)
+                        .combinedClickable(onClickLabel = "Show tabs", onLongClickLabel = "Close this tab", onClick = onTabs, onLongClick = onTabsLong)
+                        .clearAndSetSemantics {
+                            role = androidx.compose.ui.semantics.Role.Button
+                            contentDescription = if (tabCount == 1) "Tabs, 1 open" else "Tabs, $tabCount open"
+                            onClick("Show tabs") { onTabs(); true }
+                            onLongClick("Close this tab") { onTabsLong(); true }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TabsGlyph(
+                        tabCount, tint = if (private) cs.onTertiaryContainer else cs.onSurfaceVariant,
+                        modifier = Modifier.offset { IntOffset(nudge.value.roundToInt(), 0) },
+                    )
+                }
             }
 
             Box(
@@ -185,10 +187,12 @@ fun BottomBar(
                 contentAlignment = Alignment.Center,
             ) { MIcon(Sym.Add, "New tab", Modifier.size(26.dp), tint = if (private) cs.onTertiary else cs.onSurface) }
 
-            Box(
-                Modifier.size(48.dp).clip(CircleShape).combinedClickable(onClick = { menuAction() }),
-                contentAlignment = Alignment.Center,
-            ) { MIcon(Sym.KeyboardArrowUp, "Menu", Modifier.size(28.dp), tint = if (private) cs.onTertiaryContainer else cs.onSurfaceVariant) }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(48.dp).clip(CircleShape).combinedClickable(onClick = { menuAction() }),
+                    contentAlignment = Alignment.Center,
+                ) { MIcon(Sym.KeyboardArrowUp, "Menu", Modifier.size(28.dp), tint = if (private) cs.onTertiaryContainer else cs.onSurfaceVariant) }
+            }
         }
        }
        }

@@ -2,6 +2,7 @@
 
 package dev.latch.browser.ui
 
+import android.os.Build
 import dev.latch.browser.t
 
 import androidx.compose.animation.AnimatedVisibility
@@ -70,7 +71,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
@@ -87,10 +91,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.zIndex
 import dev.latch.browser.browser.Browser
 import dev.latch.browser.data.Prefs
 import dev.latch.browser.data.Space
@@ -117,11 +121,24 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
     }
     fun spaceOf(t: Tab): Space? = Prefs.spaces.firstOrNull { it.id == t.space }
 
+    val dark = isAppDark()
+    // The page behind the switcher, blurred and dimmed to make the cards read like an app switcher.
+    val backdrop = remember { Browser.current?.let { dev.latch.browser.data.SessionStore.cachedThumb(it.id) } }
+
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(cs.surface)
-            .background(
+            .clickable(interactionSource = null, indication = null) {}
+    ) {
+        // Read the width in Latch's own density (BoxWithConstraints), not the system configuration, so the
+        // deck stays centred and proportional at every UI scale.
+        val screenW = maxWidth.value
+        // Remembered between visits; until the user picks one, tablets get the grid and phones the cards.
+        val grid = when (Prefs.tabView) { 1 -> false; 2 -> true; else -> screenW >= 600 }
+
+        Box(
+            Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     listOf(
                         if (privateMode) cs.tertiaryContainer else cs.primaryContainer.copy(alpha = 0.55f),
@@ -130,31 +147,53 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                     )
                 )
             )
-            .clickable(interactionSource = null, indication = null) {}
-    ) {
-        // Read the width in Latch's own density (BoxWithConstraints), not the system configuration, so the
-        // deck stays centred and proportional at every UI scale.
-        val screenW = maxWidth.value
-        // Remembered between visits; until the user picks one, tablets get the grid and phones the cards.
-        val grid = when (Prefs.tabView) { 1 -> false; 2 -> true; else -> screenW >= 600 }
+        )
+        if (backdrop != null) {
+            Image(
+                backdrop, null,
+                modifier = Modifier.fillMaxSize()
+                    .graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }
+                    .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(30.dp) else Modifier)
+                    .alpha(0.5f),
+                contentScale = ContentScale.Crop,
+            )
+        }
+        Box(
+            Modifier.fillMaxSize().background(
+                if (dark) Color.Black.copy(alpha = 0.55f) else cs.surface.copy(alpha = 0.80f),
+            )
+        )
+
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            // Header: Tabs / Private toggle group
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Slim top controls over the backdrop; the cards get the rest of the screen, like a system recents view.
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
                     val profileTabs = Browser.tabs.filter { it.profileId == Prefs.activeProfileId }
                     val normalCount = profileTabs.count { !it.private }
                     val privCount = profileTabs.count { it.private }
                     ToggleButton(checked = !privateMode, onCheckedChange = { privateMode = false }, shapes = androidx.compose.material3.ButtonGroupDefaults.connectedLeadingButtonShapes()) {
-                        Text("Tabs · $normalCount")
+                        Text("Tabs · $normalCount", maxLines = 1)
                     }
                     ToggleButton(checked = privateMode, onCheckedChange = { privateMode = true }, shapes = androidx.compose.material3.ButtonGroupDefaults.connectedTrailingButtonShapes()) {
-                        Text("Private · $privCount")
+                        Text("Private · $privCount", maxLines = 1)
                     }
                 }
+                val iconBtn = Modifier.size(40.dp)
                 // Reopen the tab closed last (the full list is in History).
-                if (!privateMode && Browser.closed.any { it.profileId == Prefs.activeProfileId }) IconButton(onClick = { Browser.reopenLast(); onClose() }) { MIcon(Sym.History, "Reopen closed tab") }
-                IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { MIcon(if (searching) Sym.Close else Sym.Search, if (searching) "Stop searching tabs" else "Search tabs") }
-                IconButton(onClick = onSettings) { MIcon(Sym.Settings, "Settings") }
+                if (!privateMode && Browser.closed.any { it.profileId == Prefs.activeProfileId }) {
+                    IconButton(onClick = { Browser.reopenLast(); onClose() }, modifier = iconBtn) { MIcon(Sym.History, "Reopen closed tab", Modifier.size(22.dp)) }
+                }
+                // Spaces live behind a button when there are none yet; once created, their filter row appears below.
+                if (Prefs.spaces.isEmpty()) {
+                    IconButton(onClick = { newSpace = true }, modifier = iconBtn) { MIcon(Sym.FolderOpen, "New space", Modifier.size(22.dp)) }
+                }
+                IconButton(onClick = { searching = !searching; if (!searching) query = "" }, modifier = iconBtn) {
+                    MIcon(if (searching) Sym.Close else Sym.Search, if (searching) "Stop searching tabs" else "Search tabs", Modifier.size(22.dp))
+                }
+                IconButton(onClick = onSettings, modifier = iconBtn) { MIcon(Sym.Settings, "Settings", Modifier.size(22.dp)) }
             }
             if (searching) {
                 val focus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -162,7 +201,16 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                 androidx.compose.material3.OutlinedTextField(
                     query, { query = it }, placeholder = { Text("Search open tabs".t) }, singleLine = true, shape = CircleShape,
                     leadingIcon = { MIcon(Sym.Search, null) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp).focusRequester(focus),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 6.dp).focusRequester(focus),
+                )
+            }
+            if (!privateMode && Prefs.spaces.isNotEmpty()) {
+                SpaceRow(
+                    spaces = Prefs.spaces,
+                    active = Prefs.activeSpace,
+                    onPick = { id -> Prefs.activeSpace = if (Prefs.activeSpace == id) 0L else id },
+                    onEdit = { editSpace = it },
+                    onNew = { newSpace = true },
                 )
             }
 
@@ -185,7 +233,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                     }
                 } else if (grid || searching) {
                     LazyVerticalGrid(
-                        GridCells.Adaptive(160.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+                        GridCells.Adaptive(160.dp), modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         items(list, key = { it.id }) { t ->
@@ -224,9 +272,9 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         }
                         previousIds = ids
                     }
-                    // Card deck: wide, tall cards with their neighbours tucked slightly behind, and a fling
-                    // can cross any number of cards before snapping (no one-tab-per-swipe limit).
-                    val cardWidth = minOf(screenW - 64f, 400f).coerceAtLeast(180f)
+                    // App-switcher deck: tall, phone-shaped cards with small gaps and their neighbours peeking
+                    // from either side. A fling can cross any number of tabs before snapping.
+                    val cardWidth = minOf(screenW * 0.66f, 420f).coerceAtLeast(190f)
                     val sidePad = ((screenW - cardWidth) / 2f).coerceAtLeast(0f)
                     val fling = PagerDefaults.flingBehavior(
                         state = pager,
@@ -236,7 +284,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         state = pager,
                         pageSize = PageSize.Fixed(cardWidth.dp),
                         contentPadding = PaddingValues(horizontal = sidePad.dp),
-                        pageSpacing = (-cardWidth * 0.10f).dp,
+                        pageSpacing = 8.dp,
                         flingBehavior = fling,
                         modifier = Modifier.fillMaxSize(),
                         key = { list[it].id },
@@ -245,14 +293,12 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         Box(
                             // The swipe position is read in the layer, not in composition: swiping only redraws the
                             // cards instead of recomposing every one of them on every frame.
-                            Modifier.fillMaxSize()
-                                .zIndex(if (page == pager.currentPage) 1f else 0f)
-                                .graphicsLayer {
-                                    val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                                    val s = 1f - 0.10f * offset
-                                    scaleX = s; scaleY = s; alpha = 1f - 0.30f * offset
-                                    translationY = 10.dp.toPx() * offset
-                                },
+                            Modifier.fillMaxSize().graphicsLayer {
+                                val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                                val s = 1f - 0.10f * offset
+                                scaleX = s; scaleY = s; alpha = 1f - 0.15f * offset
+                                translationY = 12.dp.toPx() * offset
+                            },
                             contentAlignment = Alignment.Center,
                         ) {
                             // The incoming card (the next tab after a close) fades and scales in instead of
@@ -264,7 +310,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                             ) {
                                 TabCard(
                                     t, compact = false,
-                                    modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
+                                    modifier = Modifier.fillMaxSize().padding(vertical = 2.dp),
                                     onOpen = { Browser.select(t, wake = false); onClose() },
                                     onCloseTab = { Browser.close(t, wake = false) },
                                     space = spaceOf(t),
@@ -276,37 +322,29 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                 }
             }
 
-            // Spaces: local tab groups, above the bottom bar. Hidden in private mode.
-            if (!privateMode && (Prefs.spaces.isNotEmpty() || true)) {
-                SpaceRow(
-                    spaces = Prefs.spaces,
-                    active = Prefs.activeSpace,
-                    onPick = { id -> Prefs.activeSpace = if (Prefs.activeSpace == id) 0L else id },
-                    onEdit = { editSpace = it },
-                    onNew = { newSpace = true },
-                )
-            }
-
-            // Bottom bar: view mode · new tab · clear all (Arc's switcher layout)
+            // Bottom controls like a system app switcher: view mode centred in the left zone, clear-all in
+            // the centre, new tab centred in the right zone (same rhythm as the browser's bottom bar).
             Row(
-                Modifier.fillMaxWidth().height(LatchSwitcherFooter).padding(horizontal = 12.dp),
+                Modifier.fillMaxWidth().height(LatchSwitcherFooter).padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    IconButton(onClick = { Prefs.tabView = if (grid) 1 else 2 }, modifier = Modifier.size(44.dp)) {
-                        MIcon(if (grid) Sym.ViewCarousel else Sym.GridView, if (grid) "Card view" else "Grid view", Modifier.size(24.dp))
-                    }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    SwitchCircleButton(
+                        icon = if (grid) Sym.ViewCarousel else Sym.GridView,
+                        desc = if (grid) "Card view" else "Grid view",
+                    ) { Prefs.tabView = if (grid) 1 else 2 }
                 }
-                Surface(onClick = { onNewTab(privateMode) }, shape = CircleShape, color = cs.surfaceContainerHighest, modifier = Modifier.width(96.dp).height(48.dp)) {
-                    Box(contentAlignment = Alignment.Center) { MIcon(Sym.Add, "New tab", Modifier.size(24.dp)) }
-                }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    androidx.compose.material3.TextButton(
-                        enabled = list.isNotEmpty(),
-                        onClick = {
-                            Browser.closeAll(privateMode)
-                        },
-                    ) { Text("Clear".t, style = MaterialTheme.typography.titleMedium) }
+                SwitchCircleButton(
+                    icon = Sym.Close,
+                    desc = "Clear all tabs",
+                    size = 50.dp,
+                    enabled = list.isNotEmpty(),
+                ) { Browser.closeAll(privateMode) }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    SwitchCircleButton(
+                        icon = Sym.Add,
+                        desc = "New tab",
+                    ) { onNewTab(privateMode) }
                 }
             }
         }
@@ -346,6 +384,31 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
     }
 }
 
+/** Round translucent control used along the bottom of the app-switcher style tab overview. */
+@Composable
+private fun SwitchCircleButton(
+    icon: String,
+    desc: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 44.dp,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = cs.surfaceContainerHighest.copy(alpha = if (enabled) 0.92f else 0.5f),
+        contentColor = cs.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.4f),
+        modifier = modifier.size(size),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            MIcon(icon, desc, Modifier.size(if (size >= 48.dp) 24.dp else 21.dp))
+        }
+    }
+}
+
 private val SpacePalette = listOf(
     0xFF8E3F63, 0xFF2F6B5F, 0xFF3D5A96, 0xFF8A5A2B, 0xFF6B4E8E, 0xFF3F6B33,
 )
@@ -362,10 +425,10 @@ private fun SpaceRow(
     onNew: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    // Floats centred above the new-tab pill; adding a space shifts the row left. The + disappears at five.
+    // Floats centred just below the top controls; adding a space shifts the row left. The + disappears at five.
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 1.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (spaces.isNotEmpty()) {
@@ -373,27 +436,27 @@ private fun SpaceRow(
                 onClick = { onPick(0L) },
                 shape = CircleShape,
                 color = if (active == 0L) cs.primaryContainer else cs.surfaceContainerHighest,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(36.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text("All".t, style = MaterialTheme.typography.labelMedium, color = if (active == 0L) cs.onPrimaryContainer else cs.onSurfaceVariant)
+                    Text("All".t, style = MaterialTheme.typography.labelSmall, color = if (active == 0L) cs.onPrimaryContainer else cs.onSurfaceVariant)
                 }
             }
         }
         spaces.forEach { sp ->
             val selected = active == sp.id
             Box(
-                Modifier.size(44.dp).clip(CircleShape)
+                Modifier.size(36.dp).clip(CircleShape)
                     .background(if (selected) SpaceColor(sp.color) else SpaceColor(sp.color).copy(alpha = 0.26f))
                     .combinedClickable(onClick = { onPick(sp.id) }, onLongClick = { onEdit(sp) }),
                 contentAlignment = Alignment.Center,
             ) {
                 if (sp.emoji.isNotBlank()) {
-                    Text(sp.emoji, style = MaterialTheme.typography.titleMedium)
+                    Text(sp.emoji, style = MaterialTheme.typography.titleSmall)
                 } else {
                     Text(
                         sp.name.take(1).uppercase(),
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = if (selected) Color.White else cs.onSurface,
                     )
                 }
@@ -403,9 +466,9 @@ private fun SpaceRow(
             onClick = onNew,
             shape = CircleShape,
             color = cs.surfaceContainerHighest,
-            modifier = Modifier.size(44.dp),
+            modifier = Modifier.size(36.dp),
         ) {
-            Box(contentAlignment = Alignment.Center) { MIcon(Sym.Add, "New space", Modifier.size(22.dp), tint = cs.onSurfaceVariant) }
+            Box(contentAlignment = Alignment.Center) { MIcon(Sym.Add, "New space", Modifier.size(18.dp), tint = cs.onSurfaceVariant) }
         }
     }
 }
@@ -589,10 +652,10 @@ private fun TabCard(
     val motion = MaterialTheme.motionScheme
     val selected = t.id == Browser.currentId
     val borderColor by animateColorAsState(
-        if (selected) cs.primary else Color.Transparent,
+        if (compact && selected) cs.primary else Color.Transparent,
         tween(160), label = "tabBorder",
     )
-    val cardScale = animateFloatAsState(if (selected) 1f else 0.97f, tween(160), label = "tabScale")
+    val cardScale = animateFloatAsState(if (!compact || selected) 1f else 0.97f, tween(160), label = "tabScale")
     Column(
         modifier
             .offset { IntOffset(0, drag.value.roundToInt()) }
@@ -611,24 +674,25 @@ private fun TabCard(
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(Modifier.fillMaxWidth().padding(bottom = if (compact) 0.dp else 8.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Favicon(t.favicon, t.host, if (compact) 20.dp else 24.dp, container = cs.surfaceContainerHigh)
-            Spacer(Modifier.width(8.dp))
+        Row(Modifier.fillMaxWidth().padding(bottom = if (compact) 0.dp else 10.dp, start = if (compact) 4.dp else 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Favicon(t.favicon, t.host, if (compact) 20.dp else 30.dp, container = cs.surfaceContainerHigh)
+            Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
             Text(
-                t.displayTitle, style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
-                color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                t.displayTitle, style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
+                color = if (compact) cs.onSurfaceVariant else cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             // A sleeping tab: its page isn't loaded, it comes back when you open it.
             if (t.asleep) MIcon(Sym.Bedtime, "Asleep", Modifier.padding(horizontal = 4.dp).size(if (compact) 14.dp else 16.dp), tint = cs.onSurfaceVariant)
             if (compact) IconButton(onClick = onCloseTab, modifier = Modifier.size(44.dp)) { MIcon(Sym.Close, "Close tab", Modifier.size(18.dp), tint = cs.onSurfaceVariant) }
         }
-        val shape = RoundedCornerShape(latchCorner(if (compact) 20.dp else 32.dp))
+        val shape = RoundedCornerShape(latchCorner(if (compact) 20.dp else 28.dp))
         Box(if (compact) Modifier.fillMaxWidth().aspectRatio(0.72f) else Modifier.fillMaxWidth().weight(1f)) {
         Surface(
             onClick = onOpen, shape = shape, color = cs.surfaceContainerHigh,
-            // Kept at 3 dp even when transparent, so gaining focus animates the colour instead of nudging layout.
-            border = androidx.compose.foundation.BorderStroke(3.dp, borderColor),
+            // The grid keeps a focus outline; carousel cards rely on scale and shadow like an app switcher.
+            border = androidx.compose.foundation.BorderStroke(if (compact) 3.dp else 0.dp, borderColor),
             modifier = Modifier.fillMaxSize()
+                .then(if (compact) Modifier else Modifier.shadow(12.dp, shape, clip = false))
                 // Apply the scale animation at the layer boundary; don't recompose the card contents each frame.
                 .graphicsLayer { scaleX = cardScale.value; scaleY = cardScale.value }.semantics {
                 contentDescription = "Open " + t.displayTitle
