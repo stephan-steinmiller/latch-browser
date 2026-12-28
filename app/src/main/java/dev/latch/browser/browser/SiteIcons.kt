@@ -3,6 +3,7 @@ package dev.latch.browser.browser
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
@@ -36,28 +37,56 @@ object SiteIcons {
     /** Loads the best available icon for a site off the main thread, then calls [onDone] on it. */
     fun iconAsync(iconUrl: String?, host: String, sizePx: Int = 192, onDone: (Bitmap?) -> Unit) {
         scope.launch {
-            val bmp = runCatching { load(iconUrl, host, null, sizePx) }.getOrNull()
+            val bmp = runCatching { load(listOfNotNull(iconUrl), host, null, sizePx, fresh = true) }.getOrNull()
             main.post { onDone(bmp) }
         }
     }
 
+    suspend fun load(iconUrl: String?, host: String, fallbackIconUrl: String? = null, sizePx: Int = 192): Bitmap? =
+        load(listOfNotNull(iconUrl), host, fallbackIconUrl, sizePx, fresh = true)
+
     /**
-     * Tries the page's own icon URL, then [fallbackIconUrl], then the site's favicon/touch icon, decoding
-     * the first one that works into a square [sizePx] bitmap.
+     * Tries every icon candidate from the manifest, then [fallbackIconUrl], then the site's touch icon or
+     * favicon, decoding the first one that works into a square [sizePx] bitmap.
      */
-    suspend fun load(iconUrl: String?, host: String, fallbackIconUrl: String? = null, sizePx: Int = 192): Bitmap? {
+    suspend fun load(
+        iconUrls: List<String>,
+        host: String,
+        fallbackIconUrl: String? = null,
+        sizePx: Int = 192,
+        fresh: Boolean = true,
+        referer: String? = null,
+    ): Bitmap? {
         val candidates = buildList {
-            if (!iconUrl.isNullOrBlank()) add(iconUrl)
+            addAll(iconUrls)
             if (!fallbackIconUrl.isNullOrBlank()) add(fallbackIconUrl)
             if (host.isNotBlank()) add(Net.faviconFor(host))
         }.distinct()
         for (url in candidates) {
-            if (!url.startsWith("http") && !url.startsWith("fav:")) continue
-            val img = runCatching { Net.image(url) }.getOrNull() ?: continue
+            if (!url.startsWith("http") && !url.startsWith("fav:") && !url.startsWith("data:image/")) continue
+            if (url.startsWith("data:image/svg", true)) continue
+            if (!url.startsWith("data:") && url.substringBefore('?').endsWith(".svg", true)) continue
+            if (url.startsWith("data:image/")) {
+                val bmp = decodeDataUrl(url) ?: continue
+                if (bmp.width > 1 && bmp.height > 1) return square(bmp, sizePx)
+                continue
+            }
+            val img = runCatching { Net.image(url, fresh = fresh, referer = referer) }.getOrNull() ?: continue
             val bmp = runCatching { img.asAndroidBitmap() }.getOrNull() ?: continue
             if (bmp.width > 1 && bmp.height > 1) return square(bmp, sizePx)
         }
         return null
+    }
+
+    private fun decodeDataUrl(url: String): Bitmap? {
+        val meta = url.substringAfter("data:", "").substringBefore(',')
+        if (!meta.contains("base64", true)) return null
+        val payload = url.substringAfter(',', "")
+        if (payload.isEmpty()) return null
+        return runCatching {
+            val bytes = android.util.Base64.decode(payload, android.util.Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }.getOrNull()
     }
 
     /** Centre-crops [src] to a square and scales it to [size] px. */

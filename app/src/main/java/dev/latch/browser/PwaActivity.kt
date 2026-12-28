@@ -11,12 +11,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,18 +26,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imeAnimationSource
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,10 +46,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -61,6 +60,7 @@ import dev.latch.browser.browser.SiteIcons
 import dev.latch.browser.data.Prefs
 import dev.latch.browser.ui.LatchTheme
 import dev.latch.browser.ui.MIcon
+import dev.latch.browser.ui.PullGeckoView
 import dev.latch.browser.ui.Sym
 import dev.latch.browser.ui.installHalvedSettledKeyboardHeight
 import dev.latch.browser.ui.settledImePadding
@@ -68,7 +68,6 @@ import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
-import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 
@@ -294,85 +293,94 @@ class PwaActivity : ComponentActivity() {
         // This window has no Compose text fields, so the keyboard always belongs to the webpage:
         // end GeckoView at its settled height (one resize per show/hide, none per frame) so a field
         // scrolled under the keyboard comes back into view when typing resumes.
+        val live = Pwas.installed.firstOrNull { it.id == pwa.id } ?: pwa
         val ime = WindowInsets.isImeVisible
         val imeSource = WindowInsets.imeAnimationSource
         val imeTarget = WindowInsets.imeAnimationTarget
         val density = LocalDensity.current
-        val bg = remember(pwa.backgroundColor) {
-            runCatching { AndroidColor.parseColor(pwa.backgroundColor ?: pwa.themeColor ?: "#101014") }
+        val bg = remember(live.backgroundColor, live.themeColor) {
+            runCatching { AndroidColor.parseColor(live.backgroundColor ?: live.themeColor ?: "#101014") }
+                .getOrDefault(AndroidColor.parseColor("#101014"))
+        }
+        val statusBarColor = remember(live.themeColor, live.backgroundColor) {
+            runCatching { AndroidColor.parseColor(live.themeColor ?: live.backgroundColor ?: "#101014") }
                 .getOrDefault(AndroidColor.parseColor("#101014"))
         }
         val bgColor = androidx.compose.ui.graphics.Color(bg)
         val cs = MaterialTheme.colorScheme
-        // The top bar is Latch's surface colour once the page is showing; the splash takes the manifest colour.
         val lightStatusBar = if (!ready) androidx.core.graphics.ColorUtils.calculateLuminance(bg) > 0.5
-            else cs.surface.luminance() > 0.5f
+            else androidx.core.graphics.ColorUtils.calculateLuminance(statusBarColor) > 0.5
         SideEffect {
             WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = lightStatusBar
         }
+        LaunchedEffect(live.iconFile) { applyTaskDescription(live) }
         BackHandler {
             if (canGoBack) session.goBack() else finishAndRemoveTask()
         }
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        val pullTrigger = with(density) { 72.dp.toPx() }
+        var pull by remember { mutableFloatStateOf(0f) }
+        var refreshing by remember { mutableStateOf(false) }
+        LaunchedEffect(refreshing, loading) {
+            if (refreshing) { kotlinx.coroutines.delay(450); if (!loading) refreshing = false }
+        }
+        LaunchedEffect(loading) { if (!loading) { kotlinx.coroutines.delay(250); refreshing = false } }
+        Box(Modifier.fillMaxSize().background(bgColor)) {
             Column(Modifier.fillMaxSize()) {
-                Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
-                    Row(
-                        Modifier.fillMaxWidth().statusBarsPadding().height(52.dp).padding(start = 4.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { if (canGoBack) session.goBack() else finishAndRemoveTask() }) {
-                            MIcon(Sym.ArrowBack, "Back")
+                Box(
+                    Modifier.fillMaxWidth()
+                        .background(androidx.compose.ui.graphics.Color(statusBarColor))
+                        .windowInsetsTopHeight(WindowInsets.statusBars),
+                )
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    val shownPull = animateFloatAsState(
+                        if (refreshing) pullTrigger else pull,
+                        if (pull > 0f) androidx.compose.animation.core.snap() else MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "pull",
+                    )
+                    AndroidView(
+                        factory = { ctx -> PullGeckoView(ctx).apply {
+                            setSession(session)
+                            installHalvedSettledKeyboardHeight(imeSource, imeTarget) { true }
+                            onPull = { d -> pull = d }
+                            onRelease = { d ->
+                                pull = 0f
+                                if (d >= pullTrigger) { refreshing = true; session.reload() }
+                            }
+                        } },
+                        update = { view -> if (view.session !== session) view.setSession(session) },
+                        modifier = Modifier.fillMaxSize().settledImePadding(imeSource, imeTarget, ime, density),
+                    )
+                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter).height(2.dp))
+                    if (shownPull.value > 1f || refreshing) {
+                        val progress = (shownPull.value / pullTrigger).coerceIn(0f, 1f)
+                        Box(
+                            Modifier.align(Alignment.TopCenter).graphicsLayer {
+                                translationY = (kotlin.math.min(shownPull.value, pullTrigger * 1.6f) * 0.8f) - 24.dp.toPx()
+                                alpha = if (refreshing) 1f else progress
+                                scaleX = 0.6f + 0.4f * progress; scaleY = scaleX
+                            }.size(44.dp).clip(CircleShape).background(cs.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (refreshing) CircularProgressIndicator(Modifier.size(24.dp), color = cs.onPrimaryContainer, strokeWidth = 3.dp)
+                            else MIcon(Sym.Refresh, "Refresh", Modifier.graphicsLayer { rotationZ = progress * 270f }, tint = if (progress >= 1f) cs.primary else cs.onPrimaryContainer)
                         }
-                        Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                            Text(pageTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: pageUrl,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(onClick = { if (loading) session.stop() else session.reload() }) {
-                            MIcon(if (loading) Sym.Close else Sym.Refresh, if (loading) "Stop" else "Reload")
-                        }
-                        IconButton(onClick = {
-                            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                                .putExtra(Intent.EXTRA_TEXT, pageUrl)
-                            runCatching { startActivity(Intent.createChooser(send, "Share link")) }
-                        }) { MIcon(Sym.Share, "Share") }
-                        IconButton(onClick = {
-                            startActivity(
-                                Intent(this@PwaActivity, MainActivity::class.java)
-                                    .setAction(Intent.ACTION_VIEW).setData(Uri.parse(pageUrl))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                            finish()
-                        }) { MIcon(Sym.OpenInBrowser, "Open in Latch") }
                     }
                 }
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
-                AndroidView(
-                    factory = { GeckoView(it).apply {
-                        setSession(session)
-                        installHalvedSettledKeyboardHeight(imeSource, imeTarget) { true }
-                    } },
-                    update = { view -> if (view.session !== session) view.setSession(session) },
-                    modifier = Modifier.weight(1f).fillMaxWidth().settledImePadding(imeSource, imeTarget, ime, density),
-                )
             }
             if (!ready) {
                 Box(Modifier.fillMaxSize().background(bgColor), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        val bmp = remember(pwa.iconFile) { pwa.iconFile?.let { BitmapFactory.decodeFile(it) } }
-                        val icon = remember(bmp, pwa.name) {
-                            bmp?.asImageBitmap() ?: SiteIcons.monogram(pwa.shortName.ifBlank { pwa.name }, SiteIcons.colorFor(pwa.name)).asImageBitmap()
+                        val bmp = remember(live.iconFile) { live.iconFile?.let { BitmapFactory.decodeFile(it) } }
+                        val icon = remember(bmp, live.name) {
+                            bmp?.asImageBitmap() ?: SiteIcons.monogram(live.shortName.ifBlank { live.name }, SiteIcons.colorFor(live.name)).asImageBitmap()
                         }
                         Image(
-                            icon, pwa.name,
+                            icon, live.name,
                             modifier = Modifier.size(80.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(22.dp)),
                         )
                         Spacer(Modifier.height(16.dp))
                         Text(
-                            pwa.name,
+                            live.name,
                             color = if (androidx.core.graphics.ColorUtils.calculateLuminance(bg) > 0.5) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White,
                             style = MaterialTheme.typography.titleLarge,
                         )

@@ -5,12 +5,15 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.mutableStateListOf
 import androidx.core.content.edit
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import dev.latch.browser.PwaActivity
+import dev.latch.browser.net.Net
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,8 +40,10 @@ data class Pwa(
     val iconFile: String?,
     val display: String,
     val shareTarget: PwaShareTarget?,
-    /** Where the icon can be fetched from; only used while installing, never persisted. */
+    /** The manifest's best icon URL; kept for older code and as the first entry of [iconUrls]. */
     val iconUrl: String? = null,
+    /** Every usable icon URL from the manifest, best first, for retrying downloads. */
+    val iconUrls: List<String> = emptyList(),
 )
 
 /** The fields Latch needs from a page's web app manifest, with every URL already resolved. */
@@ -53,7 +58,7 @@ object PwaManifest {
             ?: start
         val theme = str(manifest, "theme_color").takeIf(::isColor)
         val bg = str(manifest, "background_color").takeIf(::isColor)
-        val icon = bestIcon(baseUrl, manifest.optJSONArray("icons"))
+        val icons = iconCandidates(baseUrl, manifest.optJSONArray("icons"))
         val share = parseShare(baseUrl, manifest.optJSONObject("share_target"))
         return Pwa(
             id = "pwa-" + UUID.randomUUID().toString().take(8),
@@ -66,7 +71,8 @@ object PwaManifest {
             iconFile = null,
             display = str(manifest, "display").ifBlank { "standalone" },
             shareTarget = share,
-            iconUrl = icon,
+            iconUrl = icons.firstOrNull(),
+            iconUrls = icons,
         )
     }
 
@@ -83,25 +89,35 @@ object PwaManifest {
         return runCatching { URI(base).resolve(value).toString() }.getOrNull()
     }
 
-    /** The biggest usable icon, preferring a normal square PNG (bitmaps only: an SVG icon can't be decoded). */
-    private fun bestIcon(base: String, icons: JSONArray?): String? {
-        if (icons == null) return null
-        var best: String? = null
-        var bestSize = -1
+    /** Manifest icon URLs resolved against the manifest's own address, best first. */
+    fun iconUrls(baseUrl: String, manifest: JSONObject): List<String> =
+        iconCandidates(baseUrl, manifest.optJSONArray("icons"))
+
+    private fun isSvg(type: String, src: String): Boolean =
+        type.contains("svg", true) || src.startsWith("data:image/svg", true) ||
+            (!src.startsWith("data:", true) && src.substringBefore('?').endsWith(".svg", true))
+
+    /** All usable bitmap icons from the manifest, biggest PNG first (SVG cannot be decoded by BitmapFactory). */
+    private fun iconCandidates(base: String, icons: JSONArray?): List<String> {
+        if (icons == null) return emptyList()
+        val scored = mutableListOf<Pair<String, Int>>()
         for (i in 0 until icons.length()) {
             val o = icons.optJSONObject(i) ?: continue
-            val src = resolve(base, str(o, "src")) ?: continue
-            if (!src.startsWith("http")) continue
+            val raw = str(o, "src")
+            val src = if (raw.startsWith("data:", true)) raw else resolve(base, raw) ?: continue
+            if (!src.startsWith("http") && !src.startsWith("data:image/")) continue
             val type = str(o, "type")
-            if (type.contains("svg", true) || src.substringBefore('?').endsWith(".svg", true)) continue
+            if (isSvg(type, src)) continue
             val sizes = str(o, "sizes").split(' ').mapNotNull {
                 val p = it.lowercase().split('x')
                 if (p.size == 2) p[0].toIntOrNull() else if (it.endsWith("any")) 512 else null
             }.maxOrNull() ?: 0
-            val score = sizes + if (type.contains("png", true) || src.contains(".png", true)) 32 else 0
-            if (score > bestSize) { bestSize = score; best = src }
+            var score = sizes + if (type.contains("png", true) || src.contains(".png", true)) 32 else 0
+            val purpose = str(o, "purpose").lowercase()
+            if (purpose.isNotBlank() && purpose.split(' ').none { it == "any" }) score -= 4
+            scored += src to score
         }
-        return best
+        return scored.sortedByDescending { it.second }.map { it.first }.distinct()
     }
 
     private fun parseShare(base: String, o: JSONObject?): PwaShareTarget? {
@@ -129,6 +145,7 @@ object Pwas {
     private const val KEY = "installed"
     private lateinit var sp: android.content.SharedPreferences
     private lateinit var app: Context
+    private var iconRepairStarted = false
 
     val installed = mutableStateListOf<Pwa>()
 
@@ -142,6 +159,8 @@ object Pwas {
             val arr = JSONArray(raw)
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
+                val iconFile = o.optString("iconFile").takeIf(String::isNotBlank)?.takeIf { File(it).exists() }
+                val iconUrls = readIconUrls(o)
                 installed += Pwa(
                     id = o.getString("id"),
                     name = o.getString("name"),
@@ -150,7 +169,7 @@ object Pwas {
                     scope = o.optString("scope", o.getString("startUrl")),
                     themeColor = o.optString("themeColor").takeIf(String::isNotBlank),
                     backgroundColor = o.optString("backgroundColor").takeIf(String::isNotBlank),
-                    iconFile = o.optString("iconFile").takeIf(String::isNotBlank),
+                    iconFile = iconFile,
                     display = o.optString("display", "standalone"),
                     shareTarget = o.optJSONObject("shareTarget")?.let { s ->
                         val params = LinkedHashMap<String, String>()
@@ -164,10 +183,21 @@ object Pwas {
                             params = params,
                         )
                     },
-                    iconUrl = null,
+                    iconUrl = iconUrls.firstOrNull(),
+                    iconUrls = iconUrls,
                 )
             }
         }
+        Handler(Looper.getMainLooper()).postDelayed({ scheduleIconRepair() }, 1200)
+    }
+
+    private fun readIconUrls(o: JSONObject): List<String> {
+        val arr = o.optJSONArray("iconUrls")
+        if (arr != null) {
+            val list = (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf(String::isNotBlank) }
+            if (list.isNotEmpty()) return list
+        }
+        return o.optString("iconUrl").takeIf { it.startsWith("http") }?.let(::listOf) ?: emptyList()
     }
 
     fun save() {
@@ -178,6 +208,9 @@ object Pwas {
                 .put("startUrl", p.startUrl).put("scope", p.scope)
                 .put("themeColor", p.themeColor ?: "").put("backgroundColor", p.backgroundColor ?: "")
                 .put("iconFile", p.iconFile ?: "").put("display", p.display)
+            val icons = JSONArray()
+            p.iconUrls.filter { it.startsWith("http") }.forEach { icons.put(it) }
+            o.put("iconUrls", icons)
             p.shareTarget?.let { s ->
                 val params = JSONObject()
                 s.params.forEach { (k, v) -> params.put(k, v) }
@@ -227,7 +260,9 @@ object Pwas {
     fun install(ctx: Context, draft: Pwa, fallbackIconUrl: String? = null, onDone: (Pwa?, Throwable?) -> Unit) {
         init(ctx)
         val old = byStartUrl(draft.startUrl)
-        val pwa = draft.copy(id = old?.id ?: draft.id, iconFile = old?.iconFile)
+        val draftIcons = draft.iconUrls.ifEmpty { listOfNotNull(draft.iconUrl) }
+        val candidates = (draftIcons + (old?.iconUrls ?: emptyList()) + listOfNotNull(fallbackIconUrl)).distinct()
+        val pwa = draft.copy(id = old?.id ?: draft.id, iconFile = old?.iconFile, iconUrls = candidates)
         if (old != null) {
             val at = installed.indexOf(old)
             if (at >= 0) installed[at] = pwa else installed.add(pwa)
@@ -235,8 +270,8 @@ object Pwas {
         save()
         val host = runCatching { URI(pwa.startUrl).host }.getOrNull().orEmpty()
         kotlin.concurrent.thread(name = "latch-pwa-icon") {
-            val file = runCatching { downloadIcon(ctx, pwa.id, draft.iconUrl, host, fallbackIconUrl) }.getOrNull()
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
+            val file = runCatching { downloadIcon(ctx, pwa.id, candidates, host, fallbackIconUrl, pwa.startUrl) }.getOrNull()
+            Handler(Looper.getMainLooper()).post {
                 val latest = byId(pwa.id) ?: pwa
                 val updated = if (file != null) latest.copy(iconFile = file.absolutePath) else latest
                 if (updated !== latest) {
@@ -251,8 +286,21 @@ object Pwas {
         }
     }
 
-    private fun downloadIcon(ctx: Context, id: String, iconUrl: String?, host: String, fallbackIconUrl: String?): File? {
-        val bmp = runBlocking { SiteIcons.load(iconUrl, host, fallbackIconUrl, 192) } ?: return null
+    private fun downloadIcon(
+        ctx: Context,
+        id: String,
+        iconUrls: List<String>,
+        host: String,
+        fallbackIconUrl: String?,
+        referer: String?,
+    ): File? {
+        val bmp = runBlocking {
+            SiteIcons.load(iconUrls, host, fallbackIconUrl, 192, fresh = true, referer = referer)
+        } ?: return null
+        return writeIcon(ctx, id, bmp)
+    }
+
+    private fun writeIcon(ctx: Context, id: String, bmp: Bitmap): File? {
         val dir = File(ctx.filesDir, "pwa").apply { mkdirs() }
         val out = File(dir, "$id.png")
         val tmp = File(dir, "$id.png.tmp")
@@ -262,18 +310,104 @@ object Pwas {
         return out.takeIf { ok && it.exists() }
     }
 
-    private fun addShortcut(ctx: Context, pwa: Pwa): Boolean {
-        val bitmap = pwa.iconFile?.takeIf { File(it).exists() }?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
-            ?: SiteIcons.monogram(pwa.shortName.ifBlank { pwa.name }, SiteIcons.colorFor(pwa.name))
+    /**
+     * Older installs could have been pinned with the letter fallback when their icon download failed.
+     * Retry those in the background, try the page's manifest if the icon list is missing, and update the
+     * already-pinned shortcut in place so the launcher gets the real icon without reinstalling.
+     */
+    private fun scheduleIconRepair() {
+        if (iconRepairStarted) return
+        val missing = installed.filter { it.iconFile == null }
+        if (missing.isEmpty()) return
+        iconRepairStarted = true
+        kotlin.concurrent.thread(name = "latch-pwa-icon-repair") {
+            for (pwa in missing) {
+                val discovered = if (pwa.iconUrls.isEmpty()) runCatching { runBlocking { discoverIcons(pwa) } }.getOrDefault(emptyList()) else emptyList()
+                val icons = (pwa.iconUrls + discovered).distinct()
+                val host = runCatching { URI(pwa.startUrl).host }.getOrNull().orEmpty()
+                val bmp = runCatching {
+                    runBlocking { SiteIcons.load(icons, host, null, 192, fresh = true, referer = pwa.startUrl) }
+                }.getOrNull() ?: continue
+                val file = writeIcon(app, pwa.id, bmp) ?: continue
+                val persisted = icons.filter { it.startsWith("http") }
+                Handler(Looper.getMainLooper()).post {
+                    val latest = byId(pwa.id) ?: return@post
+                    val updated = latest.copy(
+                        iconFile = file.absolutePath,
+                        iconUrl = latest.iconUrl ?: persisted.firstOrNull(),
+                        iconUrls = if (latest.iconUrls.isEmpty()) persisted else latest.iconUrls,
+                    )
+                    val i = installed.indexOf(latest)
+                    if (i >= 0) installed[i] = updated
+                    save()
+                    updateShortcut(app, updated, bmp)
+                }
+            }
+        }
+    }
+
+    /** Reads the web app manifest of an older install to recover its real icon URLs. */
+    private suspend fun discoverIcons(pwa: Pwa): List<String> {
+        val html = runCatching { Net.getPageText(pwa.startUrl, pwa.startUrl) }.getOrNull() ?: return emptyList()
+        val manifestIcons = mutableListOf<String>()
+        val linkIcons = mutableListOf<String>()
+        var manifestHref: String? = null
+        for (match in LINK_TAG.findAll(html)) {
+            val attrs = attributes(match.value)
+            val rel = attrs["rel"]?.lowercase().orEmpty()
+            val href = attrs["href"] ?: continue
+            val rels = rel.split(' ').filter { it.isNotBlank() }
+            if ("manifest" in rels) {
+                manifestHref = resolveUrl(pwa.startUrl, href)
+            } else if (rels.any { it == "icon" || it == "apple-touch-icon" || it == "apple-touch-icon-precomposed" }) {
+                val absolute = resolveUrl(pwa.startUrl, href) ?: continue
+                if (!absolute.substringBefore('?').endsWith(".svg", true)) linkIcons += absolute
+            }
+        }
+        manifestHref?.let { manifestUrl ->
+            val text = runCatching { Net.getPageText(manifestUrl, pwa.startUrl) }.getOrNull()
+            val json = text?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (json != null) manifestIcons += PwaManifest.iconUrls(manifestUrl, json)
+        }
+        return (manifestIcons + linkIcons).distinct()
+    }
+
+    private val LINK_TAG = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
+    private val TAG_ATTR = Regex("([a-zA-Z_:][-a-zA-Z0-9_:.]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))")
+
+    private fun attributes(tag: String): Map<String, String> {
+        val out = HashMap<String, String>()
+        for (m in TAG_ATTR.findAll(tag)) {
+            val name = m.groupValues[1].lowercase()
+            val value = m.groupValues[2].ifEmpty { m.groupValues[3].ifEmpty { m.groupValues[4] } }
+            if (value.isNotEmpty()) out[name] = value
+        }
+        return out
+    }
+
+    private fun resolveUrl(base: String, value: String): String? =
+        runCatching { URI(base).resolve(value).toString() }.getOrNull()?.takeIf { it.startsWith("http") }
+
+    private fun shortcutFor(ctx: Context, pwa: Pwa, bitmap: Bitmap): ShortcutInfoCompat {
         val intent = launchIntent(ctx, pwa)
-        val shortcut = ShortcutInfoCompat.Builder(ctx, pwa.id)
+        return ShortcutInfoCompat.Builder(ctx, pwa.id)
             .setShortLabel(pwa.shortName)
             .setLongLabel(pwa.name)
             .setIcon(IconCompat.createWithBitmap(bitmap))
             .setIntent(intent)
             .setLongLived(true)
             .build()
-        return SiteIcons.pinShortcut(ctx, shortcut, intent, bitmap)
+    }
+
+    private fun addShortcut(ctx: Context, pwa: Pwa): Boolean {
+        val bitmap = pwa.iconFile?.takeIf { File(it).exists() }?.let { runCatching { BitmapFactory.decodeFile(it) }.getOrNull() }
+            ?: SiteIcons.monogram(pwa.shortName.ifBlank { pwa.name }, SiteIcons.colorFor(pwa.name))
+        val intent = launchIntent(ctx, pwa)
+        return SiteIcons.pinShortcut(ctx, shortcutFor(ctx, pwa, bitmap), intent, bitmap)
+    }
+
+    private fun updateShortcut(ctx: Context, pwa: Pwa, bitmap: Bitmap) {
+        runCatching { ShortcutManagerCompat.updateShortcuts(ctx, listOf(shortcutFor(ctx, pwa, bitmap))) }
     }
 
     fun uninstall(ctx: Context, pwa: Pwa) {

@@ -127,7 +127,13 @@ class Tab(
             "meta" -> {
                 themeColor = parseColor(o.optString("theme"))
                 o.optString("icon").takeIf { it.startsWith("http") }?.let { iconUrl = it }
-                o.optString("manifest").takeIf { it.startsWith("http") }?.let { manifestUrl = it }
+                o.optString("manifest").takeIf { it.startsWith("http") }?.let {
+                    manifestUrl = it
+                    pwaManifest?.let { m ->
+                        pwaBase = it
+                        pwaInstallable = PwaManifest.parse(it, m) != null
+                    }
+                }
             }
             "text" -> { pending?.invoke(o); pending = null }
             "warm" -> if (!private) Engine.warm(o.optString("url"))

@@ -261,36 +261,50 @@ object Net {
         return runCatching { BitmapFactory.decodeFile(f.path, opts) }.getOrNull()
     }
 
-    suspend fun image(url: String): ImageBitmap? {
-        images.get(url)?.let { return it }
-        failed[url]?.let { if (System.currentTimeMillis() - it < MISS_AGE) return null else failed.remove(url) }
-        val job = inFlight[url] ?: scope.async { load(url) }.also { d ->
-            val prev = inFlight.putIfAbsent(url, d)
+    private const val IMAGE_ACCEPT = "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+    private const val PAGE_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7"
+    private val BROWSER_UA: String by lazy {
+        runCatching { org.mozilla.geckoview.GeckoSession.getDefaultUserAgent() }.getOrNull()?.takeIf { it.isNotBlank() }
+            ?: "Mozilla/5.0 (Android 16; Mobile; rv:162.0) Gecko/162.0 Firefox/162.0"
+    }
+
+    suspend fun image(url: String, fresh: Boolean = false, referer: String? = null): ImageBitmap? {
+        if (!fresh) images.get(url)?.let { return it }
+        if (fresh) {
+            failed.remove(url)
+        } else {
+            failed[url]?.let { if (System.currentTimeMillis() - it < MISS_AGE) return null else failed.remove(url) }
+        }
+        val key = if (referer == null) url else "$url\n$referer"
+        val job = inFlight[key] ?: scope.async { load(url, fresh, referer) }.also { d ->
+            val prev = inFlight.putIfAbsent(key, d)
             if (prev != null) { d.cancel(); return prev.await() }
-            d.invokeOnCompletion { inFlight.remove(url, d) }
+            d.invokeOnCompletion { inFlight.remove(key, d) }
         }
         return job.await()
     }
 
-    private suspend fun load(url: String): ImageBitmap? {
+    private suspend fun load(url: String, fresh: Boolean = false, referer: String? = null): ImageBitmap? {
         val now = System.currentTimeMillis()
         val isIcon = url.startsWith("fav:")
         val max = if (isIcon) 192 else 1080
         val file = diskFile(url, ".img")
         val miss = diskFile(url, ".miss")
+        if (fresh) miss?.delete()
         if (file != null && file.exists() && (!isIcon || now - file.lastModified() < ICON_AGE)) {
             runCatching { decode(file.readBytes(), max) }.getOrNull()?.let { images.put(url, it); return it }
         }
-        if (miss != null && miss.exists()) {
+        if (!fresh && miss != null && miss.exists()) {
             if (now - miss.lastModified() < MISS_AGE) { failed[url] = miss.lastModified(); return null }
             miss.delete()
         }
         val bytes = if (isIcon) {
             val host = url.removePrefix("fav:")
             val root = host.split('.').takeLast(2).joinToString(".")
+            val iconReferer = referer ?: "https://$host/"
             listOf("https://$host/apple-touch-icon.png", "https://$host/favicon.ico", "https://www.$root/apple-touch-icon.png", "https://$root/favicon.ico")
-                .distinct().firstNotNullOfOrNull { c -> fetch(c)?.takeIf { b -> (decode(b, max)?.width ?: 0) >= 16 } }
-        } else fetch(url)
+                .distinct().firstNotNullOfOrNull { c -> fetch(c, iconReferer)?.takeIf { b -> (decode(b, max)?.width ?: 0) >= 16 } }
+        } else fetch(url, referer)
         val img = bytes?.let { runCatching { decode(it, max) }.getOrNull() }
         val keep = persistable(url)
         if (img == null) {
@@ -305,15 +319,49 @@ object Net {
         return img
     }
 
-    private fun fetch(url: String): ByteArray? = runCatching {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 6000; c.readTimeout = 8000
-        c.setRequestProperty("User-Agent", UA)
-        c.instanceFollowRedirects = true
-        try {
-            if (c.responseCode !in 200..299) return@runCatching null
-            c.inputStream.use { it.readBytes() }.takeIf { it.isNotEmpty() }
-        } finally { c.disconnect() }
+    private fun fetch(url: String, referer: String? = null): ByteArray? =
+        fetchBytes(url, referer, IMAGE_ACCEPT, 4 * 1024 * 1024)
+
+    /** Fetches a page or manifest with a normal mobile browser identity and headers. */
+    suspend fun getPageText(url: String, referer: String? = null): String? = withContext(Dispatchers.IO) {
+        fetchBytes(url, referer, PAGE_ACCEPT, 2 * 1024 * 1024)?.toString(Charsets.UTF_8)
+    }.takeIf { !it.isNullOrBlank() }
+
+    private fun fetchBytes(url: String, referer: String?, accept: String, maxBytes: Int): ByteArray? = runCatching {
+        var current = URL(url)
+        var redirects = 0
+        while (redirects < 6) {
+            val c = (current.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000; readTimeout = 10000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", BROWSER_UA)
+                setRequestProperty("Accept", accept)
+                setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+                if (referer != null) setRequestProperty("Referer", referer)
+            }
+            try {
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val loc = c.getHeaderField("Location") ?: return@runCatching null
+                    current = URL(current, loc)
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) return@runCatching null
+                val input = c.inputStream
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                input.use {
+                    while (out.size() < maxBytes) {
+                        val n = it.read(buf, 0, minOf(buf.size, maxBytes - out.size()))
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                    }
+                }
+                out.toByteArray().takeIf { it.isNotEmpty() }
+            } finally { c.disconnect() }
+        }
+        null
     }.getOrNull()
 
     /** Favicons come straight from the site itself (no third-party icon service). */
