@@ -60,13 +60,20 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -74,6 +81,7 @@ import dev.latch.browser.MainActivity
 import dev.latch.browser.browser.Browser
 import dev.latch.browser.browser.Downloads
 import dev.latch.browser.browser.Req
+import dev.latch.browser.browser.Tab
 import dev.latch.browser.data.Prefs
 import org.mozilla.geckoview.GeckoView
 
@@ -86,7 +94,7 @@ sealed interface Sheet {
 }
 
 /** One animated bottom-bar tab switch. */
-private data class TabSwitch(val direction: Int, val key: Int, val oldThumb: ImageBitmap?)
+private data class TabSwitch(val direction: Int, val key: Int, val oldThumb: ImageBitmap?, val durationMs: Int = 240)
 
 /** The outgoing-page snapshot is kept for a future cross-fade; the shipped swipe is the clean slide/fade. */
 private const val SHOW_OLD_PAGE_GHOST = false
@@ -223,17 +231,31 @@ fun LatchRoot(activity: MainActivity) {
         if (!switcher) Browser.wakeCurrent()
     }
 
-    val swipeTarget = remember { arrayOfNulls<Long>(1) }
-    // Bottom-bar tab swipes get a short slide/fade so the page does not just snap to the next tab.
+    // Live bottom-bar tab swipe: while dragging, the page follows the finger; on release it either
+    // springs back or slides in the neighbouring tab with a speed-matched animation.
+    val swipeOffset = remember { mutableFloatStateOf(0f) }
+    var swipeActive by remember { mutableStateOf(false) }
+    val swipeScope = rememberCoroutineScope()
+    var swipeSettle by remember { mutableStateOf<Job?>(null) }
     var tabSwitch by remember { mutableStateOf<TabSwitch?>(null) }
     var switching by remember { mutableStateOf(false) }
-    val switchAnim = remember { Animatable(0f) }
+    val switchProgress = remember { mutableFloatStateOf(0f) }
     LaunchedEffect(tabSwitch?.key) {
-        if (tabSwitch == null) return@LaunchedEffect
+        val sw = tabSwitch ?: return@LaunchedEffect
         switching = true
-        switchAnim.snapTo(1f)
-        switchAnim.animateTo(0f, tween(240, easing = FastOutSlowInEasing))
+        animate(1f, 0f, animationSpec = tween(sw.durationMs, easing = FastOutSlowInEasing)) { value, _ ->
+            switchProgress.floatValue = value
+        }
         switching = false
+    }
+    fun settleSwipeBack() {
+        swipeSettle?.cancel()
+        swipeSettle = swipeScope.launch {
+            animate(swipeOffset.floatValue, 0f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 420f)) { value, _ ->
+                swipeOffset.floatValue = value
+            }
+            swipeActive = false
+        }
     }
     fun captureThen(captured: (ImageBitmap?) -> Unit = {}, next: () -> Unit = {}) {
         val gv = gecko; val t = Browser.current
@@ -361,11 +383,14 @@ fun LatchRoot(activity: MainActivity) {
                 val pullTrigger = with(density) { 72.dp.toPx() }
                 var pull by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
                 var refreshing by remember { mutableStateOf(false) }
-                val pageModifier = if (switching) {
+                val pageModifier = if (switching || swipeActive) {
                     Modifier.fillMaxSize().graphicsLayer {
-                        val p = switchAnim.value
-                        translationX = (tabSwitch?.direction ?: 0) * p * 120.dp.toPx()
-                        alpha = 1f - 0.35f * p
+                        val p = switchProgress.floatValue
+                        val dir = tabSwitch?.direction ?: 0
+                        val drag = swipeOffset.floatValue
+                        val w = size.width.coerceAtLeast(1f)
+                        translationX = dir * p * 120.dp.toPx() + drag
+                        alpha = ((1f - 0.35f * p) * (1f - 0.45f * abs(drag) / w)).coerceIn(0.25f, 1f)
                     }
                 } else Modifier.fillMaxSize()
                 AndroidView(
@@ -413,7 +438,7 @@ fun LatchRoot(activity: MainActivity) {
                 // The page we just left slides away over the new one, so the switch shows website content
                 // leaving instead of a black frame while the next session attaches.
                 if (SHOW_OLD_PAGE_GHOST) tabSwitch?.oldThumb?.let { thumb ->
-                    val p = switchAnim.value
+                    val p = switchProgress.floatValue
                     Image(
                         thumb, null,
                         Modifier.fillMaxSize().graphicsLayer {
@@ -485,23 +510,59 @@ fun LatchRoot(activity: MainActivity) {
                 onNewLong = { sheet = Sheet.Search(private = true) },
                 onMenu = { sheet = Sheet.Menu },
                 onSwipeUp = { if (Prefs.barSwipeUp == 1) openSwitcher() else sheet = Sheet.Menu },
-                onSwipe = { dir ->
-                    // Several steps can fire before the (async) thumbnail capture finishes, so step from
-                    // the tab we're already heading to rather than the one still on screen.
+                onSwipeDrag = { dx ->
                     val cur = Browser.current
                     val list = Browser.tabs.filter { it.profileId == Prefs.activeProfileId && it.private == (cur?.private == true) }
-                    val i = list.indexOfFirst { it.id == (swipeTarget[0] ?: Browser.currentId) }
-                    list.getOrNull(i + dir)?.let { target ->
-                        swipeTarget[0] = target.id
-                        val direction = if (dir > 0) 1 else -1
-                        var oldThumb: ImageBitmap? = null
-                        captureThen({ oldThumb = it }, {
-                            tabSwitch = TabSwitch(direction, (tabSwitch?.key ?: 0) + 1, oldThumb)
-                            Browser.select(target)
-                            if (swipeTarget[0] == target.id) swipeTarget[0] = null
-                        })
+                    val i = list.indexOfFirst { it.id == cur?.id }
+                    val dir = if (dx < 0) 1 else -1
+                    val hasTarget = i >= 0 && list.getOrNull(i + dir) != null
+                    if (!swipeActive) {
+                        swipeSettle?.cancel(); swipeSettle = null
+                        swipeActive = true
+                    }
+                    val w = activity.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+                    // A real neighbour follows the finger closely; at either end of the list the page only gives a little.
+                    swipeOffset.floatValue = if (hasTarget) (dx * 0.85f).coerceIn(-w * 0.42f, w * 0.42f)
+                        else (dx * 0.15f).coerceIn(-w * 0.12f, w * 0.12f)
+                },
+                onSwipeEnd = { dx, vx ->
+                    val cur = Browser.current
+                    val list = Browser.tabs.filter { it.profileId == Prefs.activeProfileId && it.private == (cur?.private == true) }
+                    val i = list.indexOfFirst { it.id == cur?.id }
+                    val dir = if (dx < 0) 1 else -1
+                    val target = if (i >= 0) list.getOrNull(i + dir) else null
+                    val distanceThreshold = with(density) { 64.dp.toPx() }
+                    val velocityThreshold = with(density) { 520.dp.toPx() }
+                    val flingDir = when {
+                        vx > velocityThreshold -> -1
+                        vx < -velocityThreshold -> 1
+                        else -> 0
+                    }
+                    val flingTarget = if (i >= 0 && flingDir != 0) list.getOrNull(i + flingDir) else null
+                    val chosen: Tab?
+                    val chosenDir: Int
+                    if (flingDir != 0 && flingTarget != null) {
+                        chosen = flingTarget; chosenDir = flingDir
+                    } else if (target != null && abs(dx) >= distanceThreshold) {
+                        chosen = target; chosenDir = dir
+                    } else {
+                        chosen = null; chosenDir = 0
+                    }
+                    if (chosen != null) {
+                        val speed = (abs(vx) / with(density) { 2500.dp.toPx() }).coerceIn(0f, 1f)
+                        val duration = (230 - 90 * speed).roundToInt().coerceIn(130, 230)
+                        swipeSettle?.cancel(); swipeSettle = null
+                        swipeOffset.floatValue = 0f
+                        swipeActive = false
+                        switchProgress.floatValue = 1f
+                        switching = true
+                        tabSwitch = TabSwitch(chosenDir, (tabSwitch?.key ?: 0) + 1, null, duration)
+                        Browser.select(chosen)
+                    } else {
+                        settleSwipeBack()
                     }
                 },
+                onSwipeCancel = { if (swipeActive) settleSwipeBack() },
             )
         }
 

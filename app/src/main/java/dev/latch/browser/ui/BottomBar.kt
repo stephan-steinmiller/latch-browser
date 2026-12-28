@@ -13,14 +13,14 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Job
 import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -42,6 +42,7 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,7 +68,9 @@ fun BottomBar(
     onNew: () -> Unit,
     onNewLong: () -> Unit,
     onMenu: () -> Unit,
-    onSwipe: (Int) -> Unit,
+    onSwipeDrag: (Float) -> Unit = {},
+    onSwipeEnd: (Float, Float) -> Unit = { _, _ -> },
+    onSwipeCancel: () -> Unit = {},
     hidden: () -> Float = { 0f },
     onBarHeight: (Int) -> Unit = {},
     onSwipeUp: () -> Unit = onMenu,
@@ -79,6 +82,12 @@ fun BottomBar(
     // The bar's callbacks are read at gesture time, so a changed setting takes effect without restarting the gesture.
     val swipeUpAction by androidx.compose.runtime.rememberUpdatedState(onSwipeUp)
     val menuAction by androidx.compose.runtime.rememberUpdatedState(onMenu)
+    val dragAction by androidx.compose.runtime.rememberUpdatedState(onSwipeDrag)
+    val endAction by androidx.compose.runtime.rememberUpdatedState(onSwipeEnd)
+    val cancelAction by androidx.compose.runtime.rememberUpdatedState(onSwipeCancel)
+    val nudge = remember { mutableFloatStateOf(0f) }
+    val scope = rememberCoroutineScope()
+    var nudgeJob by remember { mutableStateOf<Job?>(null) }
     // Below 100% the bar shows the accent tint through it (the page sits behind a solid window here,
     // so blending toward the accent is what makes the slider visible and useful).
     val target = solid.copy(alpha = Prefs.barOpacity.coerceIn(0.45f, 1f)).compositeOver(cs.primaryContainer)
@@ -91,15 +100,49 @@ fun BottomBar(
             .drawBehind { drawRect(bg.value) }
             .pointerInput(Unit) {
                 val upDistance = 48.dp.toPx()
-                val sideDistance = 72.dp.toPx()
-                var dx = 0f; var dy = 0f
+                var dx = 0f; var dy = 0f; var axis = 0
+                var lastTime = 0L; var lastDx = 0f; var vx = 0f
+                fun settleNudge() {
+                    nudgeJob?.cancel()
+                    nudgeJob = scope.launch {
+                        animate(nudge.floatValue, 0f, animationSpec = spring(dampingRatio = 0.8f, stiffness = 400f)) { v, _ ->
+                            nudge.floatValue = v
+                        }
+                    }
+                }
                 detectDragGestures(
-                    onDragStart = { dx = 0f; dy = 0f },
-                    onDragEnd = {
-                        if (dy < -upDistance && abs(dy) > abs(dx)) swipeUpAction()
-                        else if (abs(dx) > sideDistance && abs(dx) > abs(dy)) onSwipe(if (dx < 0) 1 else -1)
+                    onDragStart = {
+                        nudgeJob?.cancel(); nudgeJob = null
+                        dx = 0f; dy = 0f; axis = 0; lastDx = 0f; vx = 0f; lastTime = System.nanoTime()
                     },
-                ) { change, drag -> change.consume(); dx += drag.x; dy += drag.y }
+                    onDragEnd = {
+                        if (axis == 1) {
+                            endAction(dx, vx)
+                            settleNudge()
+                        } else if (dy < -upDistance && abs(dy) > abs(dx)) {
+                            swipeUpAction()
+                        }
+                    },
+                    onDragCancel = {
+                        if (axis == 1) {
+                            cancelAction()
+                            settleNudge()
+                        }
+                    },
+                ) { change, drag ->
+                    change.consume()
+                    dx += drag.x; dy += drag.y
+                    if (axis == 0 && (abs(dx) > 1f || abs(dy) > 1f)) axis = if (abs(dx) >= abs(dy)) 1 else 2
+                    if (axis == 1) {
+                        // Track the finger live: the page follows the swipe and the tabs glyph moves with it.
+                        val now = System.nanoTime()
+                        val dtMs = ((now - lastTime).coerceAtLeast(1_000_000L)) / 1_000_000f
+                        vx = (dx - lastDx) * 1000f / dtMs
+                        lastDx = dx; lastTime = now
+                        dragAction(dx)
+                        nudge.floatValue = (dx * 0.25f).coerceIn(-22f * density, 22f * density)
+                    }
+                }
             }
     ) {
       // Slides down behind the navigation bar as `hidden` goes 0 → 1: the bar is laid out at full height and
@@ -135,32 +178,11 @@ fun BottomBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // Tabs button: tap for the switcher, long-press to close, swipe sideways to flick through tabs
-            // (one tab per ~36dp of travel, with a haptic tick, the icon following the finger).
-            val haptics = LocalHapticFeedback.current
-            val nudge = remember { Animatable(0f) }
-            val scope = rememberCoroutineScope()
+            // (the whole bar follows the finger; the glyph shifts slightly with the drag).
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 Box(
                     Modifier
                         .size(48.dp)
-                        .pointerInput(Unit) {
-                            val step = 36.dp.toPx()
-                            var acc = 0f
-                            detectHorizontalDragGestures(
-                                onDragStart = { acc = 0f },
-                                onDragEnd = { scope.launch { nudge.animateTo(0f, spring(dampingRatio = 0.5f)) } },
-                                onDragCancel = { scope.launch { nudge.animateTo(0f) } },
-                            ) { change, dx ->
-                                change.consume()
-                                acc += dx
-                                scope.launch { nudge.snapTo((nudge.value + dx * 0.35f).coerceIn(-18f * density, 18f * density)) }
-                                if (abs(acc) >= step) {
-                                    onSwipe(if (acc < 0) 1 else -1)
-                                    haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
-                                    acc = 0f
-                                }
-                            }
-                        }
                         .clip(CircleShape)
                         .combinedClickable(onClickLabel = "Show tabs", onLongClickLabel = "Close this tab", onClick = onTabs, onLongClick = onTabsLong)
                         .clearAndSetSemantics {
@@ -173,7 +195,7 @@ fun BottomBar(
                 ) {
                     TabsGlyph(
                         tabCount, tint = if (private) cs.onTertiaryContainer else cs.onSurfaceVariant,
-                        modifier = Modifier.offset { IntOffset(nudge.value.roundToInt(), 0) },
+                        modifier = Modifier.offset { IntOffset(nudge.floatValue.roundToInt(), 0) },
                     )
                 }
             }

@@ -438,7 +438,7 @@ fun SettingsScreen(
 
             item { SectionLabel("Tabs & speed") }
             item {
-                ChoiceGroup("Put idle tabs to sleep", listOf("5 min", "30 min", "2 hours", "Never", "Custom"), Prefs.sleepAfter, index = 0, count = 5) { Prefs.sleepAfter = it; Browser.sleepCheck() }
+                ChoiceGroup("Put idle tabs to sleep", listOf("5 min", "30 min", "2 hours", "Never", "Custom"), Prefs.sleepAfter, index = 0, count = 7) { Prefs.sleepAfter = it; Browser.sleepCheck() }
             }
             if (Prefs.sleepAfter == 4) item {
                 SettingBlock("Custom idle time · ${Prefs.sleepCustomMinutes} min", 0, 1) {
@@ -453,24 +453,32 @@ fun SettingsScreen(
                 }
             }
             item {
-                SettingBlock("How sleeping works", 1, 5) {
+                SettingBlock("How sleeping works", 1, 7) {
                     Text("Sleeping tabs save memory and restore your place when reopened. Media, calls, private tabs and sites marked Keep awake are exempt.".t,
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             item {
-                ChoiceGroup("Close tabs you haven't used for", listOf("Never", "A day", "A week", "A month"), Prefs.closeAfter, index = 2, count = 5) { Prefs.closeAfter = it; Browser.sleepCheck() }
+                ChoiceGroup("Close tabs you haven't used for", listOf("Never", "A day", "A week", "A month"), Prefs.closeAfter, index = 2, count = 7) { Prefs.closeAfter = it; Browser.sleepCheck() }
             }
             item {
-                ToggleRow("Connect ahead while typing", Prefs.preconnect, 3, 5,
+                ToggleRow("Connect ahead while typing", Prefs.preconnect, 3, 7,
                     "Opens the connection to your search engine, and to a site whose address Latch recognises, before you press Go. Never in private tabs.",
                 ) { Prefs.preconnect = it }
             }
             item {
-                ToggleRow("Keep switcher position", Prefs.keepSwitcherPosition, 4, 5,
+                ToggleRow("Keep switcher position", Prefs.keepSwitcherPosition, 4, 7,
                     "Closing a tab stays on the card you're viewing instead of jumping to the current tab.",
                 ) { Prefs.keepSwitcherPosition = it }
+            }
+            item {
+                ChoiceGroup("Tab overview stacking", listOf("Leftmost on top", "Selected on top"), Prefs.tabStackOrder, index = 5, count = 7) { Prefs.tabStackOrder = it }
+            }
+            item {
+                ToggleRow("Sort tabs by most recent", Prefs.tabSortRecent, 6, 7,
+                    "Oldest tab on the left and the tab used most recently on the far right, like Android Recents.",
+                ) { Prefs.tabSortRecent = it }
             }
 
             item { SectionLabel("Sites") }
