@@ -306,10 +306,12 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                             Modifier.fillMaxSize()
                                 .zIndex(stackZ)
                                 .graphicsLayer {
-                                    val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
-                                    val s = 1f - 0.08f * offset
-                                    scaleX = s; scaleY = s
-                                    translationY = 8.dp.toPx() * offset
+                                    if (!rightOnTop) {
+                                        val offset = ((pager.currentPage - page) + pager.currentPageOffsetFraction).absoluteValue.coerceIn(0f, 1f)
+                                        val s = 1f - 0.08f * offset
+                                        scaleX = s; scaleY = s
+                                        translationY = 8.dp.toPx() * offset
+                                    }
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
