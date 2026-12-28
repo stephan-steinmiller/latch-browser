@@ -109,6 +109,7 @@ import dev.latch.browser.browser.Browser
 import dev.latch.browser.data.Prefs
 import dev.latch.browser.data.Space
 import dev.latch.browser.browser.Tab
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
@@ -209,6 +210,42 @@ fun TabSwitcher(
     }
     fun spaceOf(t: Tab): Space? = Prefs.spaces.firstOrNull { it.id == t.space }
 
+    // Pull a card down to open it: the card visual grows toward the full page under the finger.
+    val pullScope = rememberCoroutineScope()
+    var pullTab by remember { mutableStateOf<Tab?>(null) }
+    var pullThumb by remember { mutableStateOf<ImageBitmap?>(null) }
+    var pullFrom by remember { mutableStateOf(Rect.Zero) }
+    val pullProgress = remember { mutableFloatStateOf(0f) }
+    var pullJob by remember { mutableStateOf<Job?>(null) }
+    fun beginPull(t: Tab, thumb: ImageBitmap?, from: Rect) {
+        pullJob?.cancel()
+        pullTab = t
+        pullThumb = thumb
+        pullFrom = from
+        pullProgress.floatValue = 0f
+    }
+    fun movePull(progress: Float) {
+        if (pullTab != null) pullProgress.floatValue = progress.coerceIn(0f, 1f)
+    }
+    fun endPull(open: Boolean) {
+        val t = pullTab ?: return
+        val bmp = pullThumb
+        pullJob?.cancel()
+        val from = pullProgress.floatValue
+        val to = if (open) 1f else 0f
+        val duration = (if (open) 250 - 100 * from else 160 * from + 90).roundToInt().coerceIn(90, 260)
+        pullJob = pullScope.launch {
+            animate(from, to, animationSpec = tween(duration, easing = FastOutSlowInEasing)) { value, _ ->
+                pullProgress.floatValue = value
+            }
+            pullTab = null
+            pullThumb = null
+            pullFrom = Rect.Zero
+            pullProgress.floatValue = 0f
+            if (open) onOpenTab(t, bmp, heroStartRect)
+        }
+    }
+
     // Entrance transition: wait for the focused card to have bounds, then shrink the page snapshot into it
     // while the switcher backdrop and other cards fade in.
     LaunchedEffect(openHero, list.isEmpty(), interactive) {
@@ -287,6 +324,7 @@ fun TabSwitcher(
         // Deferred alpha reads keep the backdrop and controls out of per-frame recomposition during the
         // entrance transition, and remove the offscreen layer once everything is settled.
         val entranceActive = if (interactive) !interactiveSettled else entering
+        val pullActive = pullTab != null && pullThumb != null
         val entranceAlpha: () -> Float = if (interactive) {
             { interactiveProgress().coerceIn(0f, 1f) }
         } else {
@@ -329,7 +367,14 @@ fun TabSwitcher(
         Column(
             Modifier
                 .fillMaxSize()
-                .then(if (entranceActive) Modifier.graphicsLayer { alpha = entranceAlpha() } else Modifier)
+                .then(
+                    if (entranceActive || pullActive) Modifier.graphicsLayer {
+                        val pull = pullProgress.floatValue
+                        alpha = (if (entranceActive) entranceAlpha() else 1f) * (1f - 0.85f * pull)
+                        val s = 1f - 0.05f * pull
+                        scaleX = s; scaleY = s
+                    } else Modifier,
+                )
                 .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
@@ -413,6 +458,9 @@ fun TabSwitcher(
                                 onMoveSpace = if (Prefs.spaces.isEmpty()) null else ({ moveTab = t }),
                                 onCardBounds = if (t.id == Browser.currentId && heroNeedsTarget) ({ focusedCardRect = it }) else null,
                                 heroPreview = if (t.id == Browser.currentId) openHero else null,
+                                onPullStart = { tt, bmp, from -> beginPull(tt, bmp, from) },
+                                onPullMove = { p -> movePull(p) },
+                                onPullEnd = { open -> endPull(open) },
                             )
                         }
                     }
@@ -542,6 +590,9 @@ fun TabSwitcher(
                                 onMoveSpace = if (Prefs.spaces.isEmpty()) null else ({ moveTab = t }),
                                 onCardBounds = if (t.id == Browser.currentId && heroNeedsTarget) ({ focusedCardRect = it }) else null,
                                 heroPreview = if (t.id == Browser.currentId) openHero else null,
+                                onPullStart = { tt, bmp, from -> beginPull(tt, bmp, from) },
+                                onPullMove = { p -> movePull(p) },
+                                onPullEnd = { open -> endPull(open) },
                             )
                         }
                     }
@@ -607,6 +658,20 @@ fun TabSwitcher(
                     endElevation = 12.dp,
                 )
             }
+        }
+        // Pulled card growing toward the full page under the finger.
+        val pulledBmp = pullThumb
+        if (pullTab != null && pulledBmp != null) {
+            MorphHero(
+                bitmap = pulledBmp,
+                from = pullFrom,
+                to = heroStartRect,
+                progress = { pullProgress.floatValue },
+                startCorner = latchCorner(28.dp),
+                endCorner = 0.dp,
+                startElevation = 12.dp,
+                endElevation = 0.dp,
+            )
         }
     }
 
@@ -907,6 +972,9 @@ private fun TabCard(
     onMoveSpace: (() -> Unit)? = null,
     onCardBounds: ((Rect) -> Unit)? = null,
     heroPreview: ImageBitmap? = null,
+    onPullStart: (Tab, ImageBitmap?, Rect) -> Unit = { _, _, _ -> },
+    onPullMove: (Float) -> Unit = {},
+    onPullEnd: (Boolean) -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val drag = remember { Animatable(0f) }
@@ -919,7 +987,7 @@ private fun TabCard(
         tween(160), label = "tabBorder",
     )
     val cardScale = animateFloatAsState(if (!compact || selected) 1f else 0.97f, tween(160), label = "tabScale")
-    val openDistance = with(density) { (if (compact) 64.dp else 96.dp).toPx() }
+    val pullDistance = with(density) { 220.dp.toPx() }
     val closeDistance = with(density) { (if (compact) 72.dp else 96.dp).toPx() }
     val cardBounds = remember { arrayOf(Rect.Zero) }
     // Previews live on disk and are read in when a card comes into view; only a handful stay decoded.
@@ -930,30 +998,54 @@ private fun TabCard(
     }
     val shown: ImageBitmap? = heroPreview ?: thumb
     val openCurrent by androidx.compose.runtime.rememberUpdatedState(newValue = { onOpen(shown, cardBounds[0]) })
+    val startPull by androidx.compose.runtime.rememberUpdatedState(newValue = { onPullStart(t, shown, cardBounds[0]) })
+    val movePull by androidx.compose.runtime.rememberUpdatedState(onPullMove)
+    val endPull by androidx.compose.runtime.rememberUpdatedState(onPullEnd)
     Column(
         modifier
-            .offset { IntOffset(0, drag.value.roundToInt()) }
+            .offset { IntOffset(0, drag.value.coerceAtMost(0f).roundToInt()) }
             .graphicsLayer {
-                val grow = 1f + (drag.value.coerceAtLeast(0f) / 900f).coerceIn(0f, 0.14f)
-                scaleX = grow; scaleY = grow
                 alpha = 1f - (-drag.value / 900f).coerceIn(0f, 0.8f)
+                val s = 1f - (-drag.value / 1400f).coerceIn(0f, 0.1f)
+                scaleX = s; scaleY = s
             }
             .pointerInput(t.id, compact) {
+                var dragAcc = 0f
+                var pulling = false
                 detectVerticalDragGestures(
+                    onDragStart = { dragAcc = 0f; pulling = false; scope.launch { drag.snapTo(0f) } },
                     onDragEnd = {
-                        when {
+                        if (pulling) {
+                            pulling = false
+                            endPull(dragAcc / pullDistance >= 0.28f)
+                            scope.launch { drag.snapTo(0f) }
+                        } else if (dragAcc < -closeDistance) {
                             // A short, deliberate throw upward closes the card.
-                            drag.value < -closeDistance -> scope.launch {
+                            scope.launch {
                                 drag.animateTo(-1600f, tween(150, easing = FastOutLinearInEasing))
                                 onCloseTab()
                             }
-                            // Pulling the card down opens it: the shared-element transition grows it to the page.
-                            drag.value > openDistance -> openCurrent()
-                            else -> scope.launch { drag.animateTo(0f, motion.defaultSpatialSpec()) }
+                        } else {
+                            scope.launch { drag.animateTo(0f, motion.defaultSpatialSpec()) }
                         }
                     },
-                    onDragCancel = { scope.launch { drag.animateTo(0f, motion.defaultSpatialSpec()) } },
-                ) { change, dy -> change.consume(); scope.launch { drag.snapTo((drag.value + dy).coerceIn(-1400f, 1000f)) } }
+                    onDragCancel = {
+                        if (pulling) { pulling = false; endPull(false) }
+                        scope.launch { drag.animateTo(0f, motion.defaultSpatialSpec()) }
+                    },
+                ) { change, dy ->
+                    change.consume()
+                    dragAcc = (dragAcc + dy).coerceIn(-1400f, 1000f)
+                    scope.launch { drag.snapTo(dragAcc) }
+                    if (dragAcc > 0f) {
+                        // Dragging down grows this card (even a side card) toward the full page.
+                        if (!pulling) { pulling = true; startPull() }
+                        movePull((dragAcc / pullDistance).coerceIn(0f, 1f))
+                    } else if (pulling) {
+                        pulling = false
+                        endPull(false)
+                    }
+                }
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
