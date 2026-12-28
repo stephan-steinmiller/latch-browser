@@ -1,6 +1,8 @@
 package dev.latch.browser.browser
 
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -114,6 +116,22 @@ class Tab(
 
     fun send(msg: JSONObject) { runCatching { port?.postMessage(msg) } }
 
+    private var nextIconRequest = 0
+    private val iconRequests = HashMap<Int, (String?) -> Unit>()
+
+    /** Asks the page's own origin to fetch the web app icon, so sites behind a login still provide it. */
+    fun requestAppIcon(cb: (String?) -> Unit) {
+        val p = port
+        if (p == null) { cb(null); return }
+        val id = ++nextIconRequest
+        iconRequests[id] = cb
+        val sent = runCatching {
+            p.postMessage(JSONObject().put("type", "fetchAppIcon").put("id", id))
+        }.isSuccess
+        if (!sent) { iconRequests.remove(id); cb(null); return }
+        Handler(Looper.getMainLooper()).postDelayed({ iconRequests.remove(id)?.invoke(null) }, 9000)
+    }
+
     /** Ask the content script for the page's visible text (fallback for page extraction). */
     fun requestText(cb: (JSONObject) -> Unit): Boolean {
         val p = port ?: return false
@@ -136,6 +154,10 @@ class Tab(
                 }
             }
             "text" -> { pending?.invoke(o); pending = null }
+            "appIcon" -> {
+                val id = o.optInt("id", -1)
+                iconRequests.remove(id)?.invoke(o.optString("data").takeIf { it.startsWith("data:image/") })
+            }
             "warm" -> if (!private) Engine.warm(o.optString("url"))
             "login" -> Fire.loginSeen(this, runCatching { Uri.parse(o.optString("url")).host }.getOrNull() ?: host)
             "reader" -> {

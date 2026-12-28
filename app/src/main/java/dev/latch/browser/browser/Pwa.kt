@@ -286,6 +286,24 @@ object Pwas {
         }
     }
 
+    fun applyIconData(ctx: Context, startUrl: String, dataUrl: String) {
+        init(ctx)
+        val pwa = byStartUrl(startUrl) ?: return
+        kotlin.concurrent.thread(name = "latch-pwa-page-icon") {
+            val bmp = SiteIcons.decodeDataUrl(dataUrl) ?: return@thread
+            val square = SiteIcons.square(bmp, 192)
+            val file = writeIcon(ctx, pwa.id, square) ?: return@thread
+            Handler(Looper.getMainLooper()).post {
+                val latest = byId(pwa.id) ?: return@post
+                val updated = latest.copy(iconFile = file.absolutePath)
+                val i = installed.indexOf(latest)
+                if (i >= 0) installed[i] = updated
+                save()
+                updateShortcut(app, updated, square)
+            }
+        }
+    }
+
     private fun downloadIcon(
         ctx: Context,
         id: String,

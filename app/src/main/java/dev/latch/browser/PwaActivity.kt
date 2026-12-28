@@ -64,10 +64,12 @@ import dev.latch.browser.ui.PullGeckoView
 import dev.latch.browser.ui.Sym
 import dev.latch.browser.ui.installHalvedSettledKeyboardHeight
 import dev.latch.browser.ui.settledImePadding
+import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 
@@ -92,6 +94,9 @@ class PwaActivity : ComponentActivity() {
     private var loading by mutableStateOf(true)
     private var canGoBack by mutableStateOf(false)
     private var ready by mutableStateOf(false)
+    private var helperPort: WebExtension.Port? = null
+    private var nextIconRequest = 0
+    private var pendingIconRequest: Pair<Int, (String?) -> Unit>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -132,6 +137,8 @@ class PwaActivity : ComponentActivity() {
         }
         runCatching { session?.close() }
         geoResult = null
+        helperPort = null
+        pendingIconRequest = null
         loading = true
         canGoBack = false
         ready = false
@@ -179,7 +186,11 @@ class PwaActivity : ComponentActivity() {
         }
         s.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) { loading = true }
-            override fun onPageStop(session: GeckoSession, success: Boolean) { loading = false; ready = true }
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                loading = false
+                ready = true
+                if (success) requestPageIconIfNeeded(pwa)
+            }
             override fun onProgressChange(session: GeckoSession, progress: Int) { loading = progress < 100 }
             override fun onSecurityChange(session: GeckoSession, securityInfo: GeckoSession.ProgressDelegate.SecurityInformation) {}
         }
@@ -235,6 +246,7 @@ class PwaActivity : ComponentActivity() {
                 callback.reject()
             }
         }
+        Engine.withHelper { ext -> attachPwaHelper(pwa, s, ext) }
         s.open(Engine.runtime)
 
         val form = i?.getStringExtra(EXTRA_FORM_HTML)
@@ -247,6 +259,48 @@ class PwaActivity : ComponentActivity() {
         currentPwa = pwa
         applyTaskDescription(pwa)
         return pwa
+    }
+
+    /** Listens to the page helper so an app icon behind a login can be fetched with the page's own cookies. */
+    private fun attachPwaHelper(pwa: Pwa, s: GeckoSession, ext: WebExtension) {
+        s.webExtensionController.setMessageDelegate(ext, object : WebExtension.MessageDelegate {
+            override fun onConnect(port: WebExtension.Port) {
+                helperPort = port
+                port.setDelegate(object : WebExtension.PortDelegate {
+                    override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                        val o = message as? JSONObject ?: return
+                        if (o.optString("type") != "appIcon") return
+                        val id = o.optInt("id", -1)
+                        val pending = pendingIconRequest
+                        if (pending == null || pending.first != id) return
+                        pendingIconRequest = null
+                        val data = o.optString("data").takeIf { it.startsWith("data:image/") }
+                        pending.second(data)
+                    }
+
+                    override fun onDisconnect(port: WebExtension.Port) {
+                        if (helperPort === port) helperPort = null
+                    }
+                })
+                requestPageIconIfNeeded(pwa)
+            }
+        }, "latch")
+    }
+
+    private fun requestPageIconIfNeeded(pwa: Pwa) {
+        if (Pwas.byId(pwa.id)?.iconFile != null) return
+        if (pendingIconRequest != null) return
+        val port = helperPort ?: return
+        val id = ++nextIconRequest
+        pendingIconRequest = id to { data ->
+            if (data != null) Pwas.applyIconData(applicationContext, pwa.startUrl, data)
+        }
+        val sent = runCatching { port.postMessage(JSONObject().put("type", "fetchAppIcon").put("id", id)) }.isSuccess
+        if (!sent) { pendingIconRequest = null; return }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            val pending = pendingIconRequest
+            if (pending != null && pending.first == id) pendingIconRequest = null
+        }, 12000)
     }
 
     /** Recents and the app-switcher card show this web app's own name, icon and colour, not Latch's. */

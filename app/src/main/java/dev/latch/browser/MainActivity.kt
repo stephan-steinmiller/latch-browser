@@ -618,6 +618,7 @@ class MainActivity : ComponentActivity(), Host {
                 if (err != null) snack("Couldn't add ${pwa?.name ?: draft.name} to your home screen: ${err.message ?: "unknown error"}")
                 else snack("${pwa?.name ?: draft.name} added to your home screen")
             }
+            t.requestAppIcon { dataUrl -> if (dataUrl != null) Pwas.applyIconData(applicationContext, draft.startUrl, dataUrl) }
             return
         }
         Browser.push(Req.Confirm(
@@ -629,6 +630,7 @@ class MainActivity : ComponentActivity(), Host {
                 if (err != null) snack("Couldn't add ${pwa?.name ?: draft.name} to your home screen: ${err.message ?: "unknown error"}")
                 else snack("${pwa?.name ?: draft.name} added to your home screen")
             }
+            t.requestAppIcon { dataUrl -> if (dataUrl != null) Pwas.applyIconData(applicationContext, draft.startUrl, dataUrl) }
         })
     }
 

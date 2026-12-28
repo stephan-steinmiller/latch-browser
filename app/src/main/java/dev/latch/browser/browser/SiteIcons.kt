@@ -78,7 +78,7 @@ object SiteIcons {
         return null
     }
 
-    private fun decodeDataUrl(url: String): Bitmap? {
+    fun decodeDataUrl(url: String): Bitmap? {
         val meta = url.substringAfter("data:", "").substringBefore(',')
         if (!meta.contains("base64", true)) return null
         val payload = url.substringAfter(',', "")

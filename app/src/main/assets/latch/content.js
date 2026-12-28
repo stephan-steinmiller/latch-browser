@@ -418,6 +418,78 @@
     port.postMessage({ type: "warm", url: h });
   }, { capture: true, passive: true });
 
+  // ---------------------------------------------------------------- web app icon
+
+  // Fetches the manifest's icon(s) from inside the page, so cookies and Cloudflare Access sessions apply.
+  // The icon is returned as a data URL to the app, which stops a letter fallback from being pinned instead.
+  const fetchAppIcon = async (id) => {
+    const urls = [];
+    const svg = (u) => !u || /^data:image\/svg/i.test(u) || (!u.startsWith("data:") && u.split("?")[0].toLowerCase().endsWith(".svg"));
+    try {
+      const link = document.querySelector('link[rel~="manifest"]');
+      if (link && link.href) {
+        try {
+          const res = await fetch(link.href, { credentials: "include", cache: "force-cache" });
+          if (res.ok) {
+            const man = await res.json();
+            const scored = [];
+            for (const ic of (Array.isArray(man.icons) ? man.icons : [])) {
+              if (!ic || !ic.src) continue;
+              let u;
+              try { u = new URL(ic.src, link.href).href; } catch (_) { continue; }
+              if (svg(u)) continue;
+              const type = String(ic.type || "").toLowerCase();
+              if (type.includes("svg")) continue;
+              let size = 0;
+              for (const t of String(ic.sizes || "").toLowerCase().split(/\s+/)) {
+                if (t.includes("x")) {
+                  const n = parseInt(t.split("x")[0], 10);
+                  if (n > size) size = n;
+                } else if (t === "any") size = Math.max(size, 512);
+              }
+              let score = size + ((type.includes("png") || u.includes(".png")) ? 32 : 0);
+              const purpose = String(ic.purpose || "").toLowerCase();
+              if (purpose && !purpose.split(/\s+/).includes("any")) score -= 4;
+              scored.push([u, score]);
+            }
+            scored.sort((a, b) => b[1] - a[1]);
+            for (const pair of scored) urls.push(pair[0]);
+          }
+        } catch (_) {}
+      }
+      for (const l of document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"]')) {
+        if (l.href && !svg(l.href)) urls.push(l.href);
+      }
+    } catch (_) {}
+
+    const seen = new Set();
+    for (const raw of urls) {
+      if (seen.has(raw)) continue;
+      seen.add(raw);
+      try {
+        const res = await fetch(raw, { credentials: "include", cache: "force-cache" });
+        if (!res.ok) continue;
+        const blob = await res.blob();
+        if (!blob || !blob.size || blob.size > 4 * 1024 * 1024) continue;
+        if (blob.type && blob.type.toLowerCase().includes("svg")) continue;
+        const data = await new Promise((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(fr.result);
+          fr.onerror = () => reject(fr.error);
+          fr.readAsDataURL(blob);
+        });
+        if (typeof data === "string" && data.startsWith("data:image/")) {
+          port.postMessage({ type: "appIcon", id, data });
+          return;
+        }
+      } catch (_) {}
+    }
+    port.postMessage({ type: "appIcon", id, data: null });
+  };
+  port.onMessage.addListener((m) => {
+    if (m && m.type === "fetchAppIcon") fetchAppIcon(m.id);
+  });
+
   // ---------------------------------------------------------------- start
 
   meta(false);
