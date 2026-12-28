@@ -473,7 +473,7 @@ fun SettingsScreen(
                 ) { Prefs.keepSwitcherPosition = it }
             }
             item {
-                ChoiceGroup("Tab overview stacking", listOf("Leftmost on top", "Selected on top"), Prefs.tabStackOrder, index = 5, count = 7) { Prefs.tabStackOrder = it }
+                ChoiceGroup("Tab overview stacking", listOf("Rightmost on top", "Selected on top"), Prefs.tabStackOrder, index = 5, count = 7) { Prefs.tabStackOrder = it }
             }
             item {
                 ToggleRow("Sort tabs by most recent", Prefs.tabSortRecent, 6, 7,

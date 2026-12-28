@@ -202,7 +202,7 @@ object Prefs {
     var sleepCustomMinutes by Pref("sleepCustomMinutes", 15) // used when sleepAfter == 4
     var closeAfter by Pref("closeAfter", 0)        // close tabs not used for: 0 never, 1 a day, 2 a week, 3 a month
     var keepSwitcherPosition by Pref("keepSwitcherPosition", true) // closing a tab keeps the card you're viewing in the switcher
-    var tabStackOrder by Pref("tabStackOrder", 0)   // tab deck stacking: 0 leftmost card on top, 1 selected card on top
+    var tabStackOrder by Pref("tabStackOrder", 0)   // tab deck stacking: 0 rightmost card on top, 1 selected card on top
     var tabSortRecent by Pref("tabSortRecent", true) // tab overview: oldest on the left, most recently used on the far right
     var preconnect by Pref("preconnect", true)     // open the connection to a site while its address is still being typed
     var readerSize by Pref("readerSize", 100)      // reading mode text size, in percent
