@@ -9,6 +9,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -65,11 +66,13 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -83,6 +86,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.graphics.Brush
@@ -102,14 +110,62 @@ import dev.latch.browser.data.Prefs
 import dev.latch.browser.data.Space
 import dev.latch.browser.browser.Tab
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 
+/** Linear interpolation between two screen rectangles, for shared-element card transitions. */
+internal fun lerpRect(a: Rect, b: Rect, t: Float): Rect {
+    val p = t.coerceIn(0f, 1f)
+    return Rect(
+        a.left + (b.left - a.left) * p,
+        a.top + (b.top - a.top) * p,
+        a.right + (b.right - a.right) * p,
+        a.bottom + (b.bottom - a.bottom) * p,
+    )
+}
+
+/** A screenshot drawn as a floating card while it grows to or shrinks from the full page. */
 @Composable
-fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: () -> Unit) {
+internal fun HeroOverlay(bitmap: ImageBitmap, rect: Rect, corner: Dp, elevation: Dp) {
+    val density = LocalDensity.current
+    val w = with(density) { rect.width.toDp() }
+    val h = with(density) { rect.height.toDp() }
+    val shape = RoundedCornerShape(corner)
+    Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .offset { IntOffset(rect.left.roundToInt(), rect.top.roundToInt()) }
+                .size(w, h)
+                .then(if (elevation > 0.dp) Modifier.shadow(elevation, shape) else Modifier)
+                .clip(shape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        ) {
+            Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+        }
+    }
+}
+
+@Composable
+fun TabSwitcher(
+    onClose: () -> Unit,
+    onNewTab: (Boolean) -> Unit,
+    onSettings: () -> Unit,
+    onOpenTab: (Tab, ImageBitmap?, Rect) -> Unit = { t, _, _ -> Browser.select(t, wake = false); onClose() },
+    openHero: ImageBitmap? = null,
+    heroStartRect: Rect = Rect.Zero,
+    onHeroDone: () -> Unit = {},
+) {
     val cs = MaterialTheme.colorScheme
     var privateMode by rememberSaveable { mutableStateOf(Browser.current?.private == true) }
+    // Shared-element entrance: the page we came from shrinks into the focused card.
+    val enter = remember { mutableFloatStateOf(if (openHero != null) 0f else 1f) }
+    var entering by remember { mutableStateOf(openHero != null) }
+    var enterHero by remember { mutableStateOf(openHero) }
+    var focusedCardRect by remember { mutableStateOf<Rect?>(null) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var newSpace by remember { mutableStateOf(false) }
@@ -125,6 +181,44 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
         if (Prefs.tabSortRecent) tabs.sortedWith(compareBy<Tab> { it.lastUsed }.thenBy { it.id }) else tabs
     }
     fun spaceOf(t: Tab): Space? = Prefs.spaces.firstOrNull { it.id == t.space }
+
+    // Entrance transition: wait for the focused card to have bounds, then shrink the page snapshot into it
+    // while the switcher backdrop and other cards fade in.
+    LaunchedEffect(openHero, list.isEmpty()) {
+        if (openHero == null) {
+            enterHero = null
+            entering = false
+            enter.floatValue = 1f
+            return@LaunchedEffect
+        }
+        if (list.isEmpty() || list.none { it.id == Browser.currentId }) {
+            enterHero = null
+            entering = false
+            enter.floatValue = 1f
+            onHeroDone()
+            return@LaunchedEffect
+        }
+        enterHero = openHero
+        entering = true
+        enter.floatValue = 0f
+        val target = withTimeoutOrNull(220) {
+            androidx.compose.runtime.withFrameNanos { }
+            snapshotFlow { focusedCardRect }.filterNotNull().first()
+        }
+        if (target == null) {
+            enterHero = null
+            entering = false
+            enter.floatValue = 1f
+            onHeroDone()
+            return@LaunchedEffect
+        }
+        animate(0f, 1f, animationSpec = tween(340, easing = FastOutSlowInEasing)) { value, _ ->
+            enter.floatValue = value
+        }
+        enterHero = null
+        entering = false
+        onHeroDone()
+    }
 
     val dark = isAppDark()
     // The page behind the switcher, blurred and dimmed to make the cards read like an app switcher.
@@ -142,34 +236,42 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
         // Remembered between visits; until the user picks one, tablets get the grid and phones the cards.
         val grid = when (Prefs.tabView) { 1 -> false; 2 -> true; else -> screenW >= 600 }
 
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    listOf(
-                        if (privateMode) cs.tertiaryContainer else cs.primaryContainer.copy(alpha = 0.55f),
-                        cs.surface,
-                        if (privateMode) cs.tertiaryContainer.copy(alpha = 0.6f) else cs.secondaryContainer.copy(alpha = 0.5f),
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = enter.floatValue }) {
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(
+                            if (privateMode) cs.tertiaryContainer else cs.primaryContainer.copy(alpha = 0.55f),
+                            cs.surface,
+                            if (privateMode) cs.tertiaryContainer.copy(alpha = 0.6f) else cs.secondaryContainer.copy(alpha = 0.5f),
+                        )
                     )
                 )
             )
-        )
-        if (backdrop != null) {
-            Image(
-                backdrop, null,
-                modifier = Modifier.fillMaxSize()
-                    .graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }
-                    .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(30.dp) else Modifier)
-                    .alpha(0.5f),
-                contentScale = ContentScale.Crop,
+            if (backdrop != null) {
+                Image(
+                    backdrop, null,
+                    modifier = Modifier.fillMaxSize()
+                        .graphicsLayer { scaleX = 1.25f; scaleY = 1.25f }
+                        .then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(30.dp) else Modifier)
+                        .alpha(0.5f),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+            Box(
+                Modifier.fillMaxSize().background(
+                    if (dark) Color.Black.copy(alpha = 0.55f) else cs.surface.copy(alpha = 0.80f),
+                )
             )
         }
-        Box(
-            Modifier.fillMaxSize().background(
-                if (dark) Color.Black.copy(alpha = 0.55f) else cs.surface.copy(alpha = 0.80f),
-            )
-        )
 
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .then(if (entering) Modifier.graphicsLayer { alpha = enter.floatValue } else Modifier)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
             // Slim top controls over the backdrop; the cards get the rest of the screen, like a system recents view.
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
@@ -244,10 +346,11 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         items(list, key = { it.id }) { t ->
                             TabCard(
                                 t, compact = true, modifier = Modifier.animateItem(),
-                                onOpen = { Browser.select(t, wake = false); onClose() },
+                                onOpen = { thumb, bounds -> onOpenTab(t, thumb, bounds) },
                                 onCloseTab = { Browser.close(t, wake = false) },
                                 space = spaceOf(t),
                                 onMoveSpace = if (Prefs.spaces.isEmpty()) null else ({ moveTab = t }),
+                                onCardBounds = if (t.id == Browser.currentId) ({ focusedCardRect = it }) else null,
                             )
                         }
                     }
@@ -284,7 +387,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                     val fling = PagerDefaults.flingBehavior(
                         state = pager,
                         pagerSnapDistance = PagerSnapDistance.atMost(list.size.coerceAtLeast(1)),
-                        snapAnimationSpec = spring(dampingRatio = 0.9f, stiffness = 350f),
+                        snapAnimationSpec = spring(dampingRatio = 1f, stiffness = 240f),
                     )
                     val rightOnTop = Prefs.tabStackOrder == 0
                     HorizontalPager(
@@ -318,10 +421,11 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                             TabCard(
                                 t, compact = false,
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                onOpen = { Browser.select(t, wake = false); onClose() },
+                                onOpen = { thumb, bounds -> onOpenTab(t, thumb, bounds) },
                                 onCloseTab = { Browser.close(t, wake = false) },
                                 space = spaceOf(t),
                                 onMoveSpace = if (Prefs.spaces.isEmpty()) null else ({ moveTab = t }),
+                                onCardBounds = if (t.id == Browser.currentId) ({ focusedCardRect = it }) else null,
                             )
                         }
                     }
@@ -352,6 +456,24 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         desc = "New tab",
                     ) { onNewTab(privateMode) }
                 }
+            }
+        }
+
+        // Page snapshot shrinking into the focused card during the entrance transition.
+        val hero = enterHero
+        val target = focusedCardRect
+        if (hero != null) {
+            val p = enter.floatValue
+            if (target != null) {
+                HeroOverlay(
+                    bitmap = hero,
+                    rect = lerpRect(heroStartRect, target, p),
+                    corner = latchCorner(28.dp) * p,
+                    elevation = 12.dp * p,
+                )
+            } else if (p < 0.5f) {
+                // Target card has not been measured yet: keep the page snapshot exactly over the page area.
+                HeroOverlay(bitmap = hero, rect = heroStartRect, corner = 0.dp, elevation = 0.dp)
             }
         }
     }
@@ -646,37 +768,59 @@ private fun EmojiPickerDialog(initial: String, onDismiss: () -> Unit, onPick: (S
 private fun TabCard(
     t: Tab,
     compact: Boolean,
-    onOpen: () -> Unit,
+    onOpen: (ImageBitmap?, Rect) -> Unit,
     onCloseTab: () -> Unit,
     modifier: Modifier = Modifier,
     space: Space? = null,
     onMoveSpace: (() -> Unit)? = null,
+    onCardBounds: ((Rect) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val drag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val motion = MaterialTheme.motionScheme
+    val density = LocalDensity.current
     val selected = t.id == Browser.currentId
     val borderColor by animateColorAsState(
         if (compact && selected) cs.primary else Color.Transparent,
         tween(160), label = "tabBorder",
     )
     val cardScale = animateFloatAsState(if (!compact || selected) 1f else 0.97f, tween(160), label = "tabScale")
+    val openDistance = with(density) { (if (compact) 64.dp else 96.dp).toPx() }
+    val closeDistance = with(density) { (if (compact) 72.dp else 96.dp).toPx() }
+    var cardBounds by remember { mutableStateOf(Rect.Zero) }
+    // Previews live on disk and are read in when a card comes into view; only a handful stay decoded.
+    val version = t.thumbVersion
+    var thumb by remember(t.id) { mutableStateOf(dev.latch.browser.data.SessionStore.cachedThumb(t.id)) }
+    androidx.compose.runtime.LaunchedEffect(t.id, version) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.latch.browser.data.SessionStore.loadThumb(t.id) }?.let { thumb = it }
+    }
+    val shown = thumb
+    val openCurrent by androidx.compose.runtime.rememberUpdatedState(newValue = { onOpen(shown, cardBounds) })
     Column(
         modifier
             .offset { IntOffset(0, drag.value.roundToInt()) }
-            .graphicsLayer { alpha = 1f - (-drag.value / 900f).coerceIn(0f, 0.8f) }
-            .pointerInput(t.id) {
+            .graphicsLayer {
+                val grow = 1f + (drag.value.coerceAtLeast(0f) / 900f).coerceIn(0f, 0.14f)
+                scaleX = grow; scaleY = grow
+                alpha = 1f - (-drag.value / 900f).coerceIn(0f, 0.8f)
+            }
+            .pointerInput(t.id, compact) {
                 detectVerticalDragGestures(
                     onDragEnd = {
-                        scope.launch {
-                            // A short, deliberate throw: the next card's focus animation covers the rest, so the
-                            // switcher never sits on an empty slot while a sleeping tab restores.
-                            if (drag.value < -260f) { drag.animateTo(-1600f, tween(150, easing = FastOutLinearInEasing)); onCloseTab() }
-                            else drag.animateTo(0f, motion.defaultSpatialSpec())
+                        when {
+                            // A short, deliberate throw upward closes the card.
+                            drag.value < -closeDistance -> scope.launch {
+                                drag.animateTo(-1600f, tween(150, easing = FastOutLinearInEasing))
+                                onCloseTab()
+                            }
+                            // Pulling the card down opens it: the shared-element transition grows it to the page.
+                            drag.value > openDistance -> openCurrent()
+                            else -> scope.launch { drag.animateTo(0f, motion.defaultSpatialSpec()) }
                         }
                     },
-                ) { change, dy -> change.consume(); scope.launch { drag.snapTo((drag.value + dy).coerceAtMost(40f)) } }
+                    onDragCancel = { scope.launch { drag.animateTo(0f, motion.defaultSpatialSpec()) } },
+                ) { change, dy -> change.consume(); scope.launch { drag.snapTo((drag.value + dy).coerceIn(-1400f, 1000f)) } }
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -692,9 +836,15 @@ private fun TabCard(
             if (compact) IconButton(onClick = onCloseTab, modifier = Modifier.size(44.dp)) { MIcon(Sym.Close, "Close tab", Modifier.size(18.dp), tint = cs.onSurfaceVariant) }
         }
         val shape = RoundedCornerShape(latchCorner(if (compact) 20.dp else 28.dp))
-        Box(if (compact) Modifier.fillMaxWidth().aspectRatio(0.72f) else Modifier.fillMaxWidth().aspectRatio(0.54f)) {
+        Box(
+            (if (compact) Modifier.fillMaxWidth().aspectRatio(0.72f) else Modifier.fillMaxWidth().aspectRatio(0.54f))
+                .onGloballyPositioned {
+                    cardBounds = it.boundsInRoot()
+                    onCardBounds?.invoke(cardBounds)
+                },
+        ) {
         Surface(
-            onClick = onOpen, shape = shape, color = cs.surfaceContainerHigh,
+            onClick = { openCurrent() }, shape = shape, color = cs.surfaceContainerHigh,
             // The grid keeps a focus outline; carousel cards rely on scale and shadow like an app switcher.
             border = androidx.compose.foundation.BorderStroke(if (compact) 3.dp else 0.dp, borderColor),
             modifier = Modifier.fillMaxSize()
@@ -705,13 +855,6 @@ private fun TabCard(
                 customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("Close tab") { onCloseTab(); true })
             },
         ) {
-            // Previews live on disk and are read in when a card comes into view; only a handful stay decoded.
-            val version = t.thumbVersion
-            var thumb by remember(t.id) { mutableStateOf(dev.latch.browser.data.SessionStore.cachedThumb(t.id)) }
-            androidx.compose.runtime.LaunchedEffect(t.id, version) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.latch.browser.data.SessionStore.loadThumb(t.id) }?.let { thumb = it }
-            }
-            val shown = thumb
             Box(Modifier.fillMaxSize()) {
                 if (shown != null) Image(shown, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
                 else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

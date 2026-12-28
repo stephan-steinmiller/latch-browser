@@ -18,12 +18,18 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -96,6 +102,9 @@ sealed interface Sheet {
 /** One animated bottom-bar tab switch. */
 private data class TabSwitch(val direction: Int, val key: Int, val oldThumb: ImageBitmap?, val durationMs: Int = 240)
 
+/** A card growing into the full page (or a page shrinking into the focused card). */
+private data class CloseHero(val bitmap: ImageBitmap, val from: Rect, val to: Rect)
+
 /** The outgoing-page snapshot is kept for a future cross-fade; the shipped swipe is the clean slide/fade. */
 private const val SHOW_OLD_PAGE_GHOST = false
 
@@ -121,6 +130,11 @@ fun LatchRoot(activity: MainActivity) {
     // True when the current page was opened from Settings, so Back returns there.
     var settingsChild by remember { mutableStateOf(false) }
     var switcher by remember { mutableStateOf(false) }
+    var switcherHero by remember { mutableStateOf<ImageBitmap?>(null) }
+    val pageRect = remember { mutableStateOf(Rect.Zero) }
+    var closeHero by remember { mutableStateOf<CloseHero?>(null) }
+    val closeHeroProgress = remember { mutableFloatStateOf(0f) }
+    var closeHeroJob by remember { mutableStateOf<Job?>(null) }
     val settingsScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     var finding by remember { mutableStateOf(false) }
     var gecko by remember { mutableStateOf<GeckoView?>(null) }
@@ -262,26 +276,53 @@ fun LatchRoot(activity: MainActivity) {
         if (gv == null || t == null || gv.session == null) { captured(null); next(); return }
         // The tap that asked for the picture always goes through: once, and after 160 ms at the latest. A page
         // that can't be captured (still blank, crashed, its compositor paused) never answers, and waiting on
-        // it is what made the tabs button and the tab swipe do nothing at all.
+        // it is what made the tabs button and many transitions feel unresponsive.
         var done = false
-        fun go() {
+        fun go(hero: ImageBitmap?) {
             if (!done) {
                 done = true
-                captured(t.let { dev.latch.browser.data.SessionStore.cachedThumb(it.id) })
+                captured(hero ?: dev.latch.browser.data.SessionStore.cachedThumb(t.id))
                 next()
             }
         }
-        gv.postDelayed({ go() }, 160)
+        gv.postDelayed({ go(null) }, 160)
         runCatching {
             gv.capturePixels().accept({ bmp: Bitmap? ->
-                // Shrunk and written out off the main thread; only a few previews stay in memory.
-                if (bmp != null) dev.latch.browser.data.SessionStore.storeThumb(t.id, bmp, persist = !t.private && !Prefs.forget) { t.thumbVersion++ }
-                go()
-            }, { go() })
-        }.onFailure { go() }
+                if (bmp != null) {
+                    // Shrink and write a copy off the main thread; the full bitmap is the hero image shown
+                    // during the shrink-to-card transition, so it stays alive until that finishes.
+                    val copy = runCatching { bmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull()
+                    if (copy != null) {
+                        dev.latch.browser.data.SessionStore.storeThumb(t.id, copy, persist = !t.private && !Prefs.forget) { t.thumbVersion++ }
+                    }
+                    go(bmp.asImageBitmap())
+                } else go(null)
+            }, { go(null) })
+        }.onFailure { go(null) }
     }
 
-    fun openSwitcher() { dev.latch.browser.Perf.mark("switcherTap"); captureThen { switcher = true; dev.latch.browser.Perf.mark("switcherOpen") } }
+    fun startCloseHero(bitmap: ImageBitmap, from: Rect) {
+        val to = pageRect.value
+        if (to.width <= 0f || from.width <= 0f) return
+        closeHeroJob?.cancel()
+        closeHero = CloseHero(bitmap, from, to)
+        closeHeroProgress.floatValue = 0f
+        closeHeroJob = swipeScope.launch {
+            animate(0f, 1f, animationSpec = tween(340, easing = FastOutSlowInEasing)) { value, _ ->
+                closeHeroProgress.floatValue = value
+            }
+            closeHero = null
+        }
+    }
+
+    fun openSwitcher() {
+        dev.latch.browser.Perf.mark("switcherTap")
+        captureThen({ bitmap ->
+            switcherHero = bitmap
+            switcher = true
+            dev.latch.browser.Perf.mark("switcherOpen")
+        })
+    }
 
     fun menuAction(a: MenuAction) {
         val t = Browser.current
@@ -433,7 +474,7 @@ fun LatchRoot(activity: MainActivity) {
                         val h = c.maxHeight + extra
                         val p = m.measure(c.copy(minHeight = h, maxHeight = h))
                         layout(c.maxWidth, c.maxHeight) { p.place(0, 0) }
-                    },
+                    }.onGloballyPositioned { pageRect.value = it.boundsInRoot() },
                 )
                 // The page we just left slides away over the new one, so the switch shows website content
                 // leaving instead of a black frame while the next session attaches.
@@ -576,15 +617,20 @@ fun LatchRoot(activity: MainActivity) {
         }
 
         // ---- Tab switcher
-        AnimatedVisibility(
-            switcher,
-            enter = fadeIn(MaterialTheme.motionScheme.defaultEffectsSpec()) + scaleIn(MaterialTheme.motionScheme.defaultSpatialSpec(), initialScale = 1.08f),
-            exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) + scaleOut(MaterialTheme.motionScheme.fastSpatialSpec(), targetScale = 1.08f),
-        ) {
+        if (switcher) {
             TabSwitcher(
-                onClose = { switcher = false },
-                onNewTab = { priv -> switcher = false; openNew(priv) },
-                onSettings = { switcher = false; settingsChild = false; screen = Screen.Settings },
+                onClose = { switcher = false; switcherHero = null },
+                onNewTab = { priv -> switcher = false; switcherHero = null; openNew(priv) },
+                onSettings = { switcher = false; switcherHero = null; settingsChild = false; screen = Screen.Settings },
+                onOpenTab = { t, thumb, bounds ->
+                    if (thumb != null) startCloseHero(thumb, bounds)
+                    Browser.select(t, wake = false)
+                    switcherHero = null
+                    switcher = false
+                },
+                openHero = switcherHero,
+                heroStartRect = pageRect.value,
+                onHeroDone = { switcherHero = null },
             )
         }
 
@@ -661,6 +707,17 @@ fun LatchRoot(activity: MainActivity) {
 
         // ---- An add-on's panel (uBlock Origin's, for one). It has the screen to itself, as in Firefox for Android.
         dev.latch.browser.browser.AddonActions.panel?.let { p -> androidx.compose.runtime.key(p) { AddonPanelScreen(p) } }
+
+        // A card growing into the full page after it was tapped or pulled down in the tab overview.
+        closeHero?.let { hero ->
+            val p = closeHeroProgress.floatValue
+            HeroOverlay(
+                bitmap = hero.bitmap,
+                rect = lerpRect(hero.from, hero.to, p),
+                corner = latchCorner(28.dp) * (1f - p),
+                elevation = 12.dp * (1f - p),
+            )
+        }
 
         PromptHost()
 
