@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.os.Build
 import android.util.AtomicFile
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
@@ -85,7 +86,7 @@ object SessionStore {
         io.execute {
             fun stale(f: File, ext: String) = f.name.endsWith(ext) && f.name.removeSuffix(ext).toLongOrNull()?.let { it !in keep } == true
             dir.listFiles()?.forEach { f -> if (stale(f, ".state") && !pending.containsKey(f.name)) f.delete() }
-            thumbDir.listFiles()?.forEach { f -> if (stale(f, ".jpg")) f.delete() }
+            thumbDir.listFiles()?.forEach { f -> if (stale(f, ".webp") || stale(f, ".jpg")) f.delete() }
         }
     }
 
@@ -109,7 +110,8 @@ object SessionStore {
     // ---------------------------------------------------------------- tab previews
 
     // A handful of previews in memory (the cards around the one you're looking at); the rest stay on disk as
-    // small JPEGs. Before, every tab you had ever switched away from kept a ~2 MB bitmap for good.
+    // small WebP images (old JPEG previews still load until they are replaced or pruned). Before, every tab you
+    // had ever switched away from kept a ~2 MB bitmap for good.
     private val thumbs = object : LruCache<Long, ImageBitmap>(6) {}
 
     fun cachedThumb(id: Long): ImageBitmap? = thumbs.get(id)
@@ -117,7 +119,7 @@ object SessionStore {
     /** Blocking: call from a background thread. */
     fun loadThumb(id: Long): ImageBitmap? {
         thumbs.get(id)?.let { return it }
-        val f = File(thumbDir, "$id.jpg")
+        val f = File(thumbDir, "$id.webp").let { webp -> if (webp.exists()) webp else File(thumbDir, "$id.jpg") }
         if (!f.exists()) return null
         val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
         return runCatching { BitmapFactory.decodeFile(f.path, opts)?.asImageBitmap() }.getOrNull()?.also { thumbs.put(id, it) }
@@ -142,15 +144,22 @@ object SessionStore {
             android.os.Handler(android.os.Looper.getMainLooper()).post { done(img) }
             if (persist) runCatching {
                 val tmp = File(thumbDir, "$id.tmp")
-                tmp.outputStream().use { small.compress(Bitmap.CompressFormat.JPEG, 72, it) }
-                tmp.renameTo(File(thumbDir, "$id.jpg"))
+                tmp.outputStream().use { out ->
+                    val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
+                    small.compress(format, 75, out)
+                }
+                tmp.renameTo(File(thumbDir, "$id.webp"))
+                File(thumbDir, "$id.jpg").delete()
             }
         }
     }
 
     fun dropThumb(id: Long) {
         thumbs.remove(id)
-        io.execute { File(thumbDir, "$id.jpg").delete() }
+        io.execute {
+            File(thumbDir, "$id.webp").delete()
+            File(thumbDir, "$id.jpg").delete()
+        }
     }
 
     /** Under memory pressure the previews are the first thing to go; they come back from disk. */

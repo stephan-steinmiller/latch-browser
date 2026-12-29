@@ -317,6 +317,31 @@ fun LatchRoot(activity: MainActivity) {
         }.onFailure { go(null) }
     }
 
+    fun saveCurrentThumb() {
+        val gv = gecko ?: return
+        val t = Browser.current ?: return
+        if (gv.session == null) return
+        val id = t.id
+        runCatching {
+            gv.capturePixels().accept({ bmp: Bitmap? ->
+                if (bmp != null && Browser.tabs.any { it.id == id }) {
+                    val copy = runCatching { bmp.copy(Bitmap.Config.ARGB_8888, false) }.getOrNull() ?: return@accept
+                    dev.latch.browser.data.SessionStore.storeThumb(id, copy, persist = !t.private && !Prefs.forget) {
+                        if (t.id == id) t.thumbVersion++
+                    }
+                }
+            }, {})
+        }
+    }
+
+    // Keep a preview for every tab as it is shown, not only for the foreground tab when the overview opens.
+    LaunchedEffect(tab?.id, tab?.loading, tab?.located, switcher, screen, sheet) {
+        val t = tab ?: return@LaunchedEffect
+        if (t.loading || !t.located || switcher || screen != Screen.None || sheet != null) return@LaunchedEffect
+        kotlinx.coroutines.delay(550)
+        if (Browser.current?.id == t.id && !switcher && screen == Screen.None && sheet == null && !t.loading) saveCurrentThumb()
+    }
+
     fun startCloseHero(bitmap: ImageBitmap, from: Rect) {
         val to = pageRect.value
         if (to.width <= 0f || from.width <= 0f) return
