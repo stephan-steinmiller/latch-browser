@@ -129,6 +129,7 @@ fun LatchRoot(activity: MainActivity) {
     var screen by remember { mutableStateOf(Screen.None) }
     // True when the current page was opened from Settings, so Back returns there.
     var settingsChild by remember { mutableStateOf(false) }
+    var settingsCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var switcher by remember { mutableStateOf(false) }
     var switcherHero by remember { mutableStateOf<ImageBitmap?>(null) }
     val pageRect = remember { mutableStateOf(Rect.Zero) }
@@ -141,6 +142,9 @@ fun LatchRoot(activity: MainActivity) {
     var swipeUpStarted by remember { mutableStateOf(false) }
     var swipeUpSettleJob by remember { mutableStateOf<Job?>(null) }
     val settingsScroll = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(settingsCategory) {
+        if (screen == Screen.Settings) settingsScroll.scrollToItem(0)
+    }
     var finding by remember { mutableStateOf(false) }
     var gecko by remember { mutableStateOf<GeckoView?>(null) }
     val tab = Browser.current
@@ -172,7 +176,7 @@ fun LatchRoot(activity: MainActivity) {
     }
     // "Update available" notification → Settings, where the update card lives.
     LaunchedEffect(MainActivity.pendingUpdate) {
-        if (MainActivity.pendingUpdate) { sheet = null; switcher = false; settingsChild = false; screen = Screen.Settings; MainActivity.pendingUpdate = false }
+        if (MainActivity.pendingUpdate) { sheet = null; switcher = false; settingsChild = false; settingsCategory = null; screen = Screen.Settings; MainActivity.pendingUpdate = false }
     }
     // A download notification → the Downloads screen.
     LaunchedEffect(MainActivity.pendingDownloads) {
@@ -370,7 +374,7 @@ fun LatchRoot(activity: MainActivity) {
             MenuAction.History -> { sheet = null; settingsChild = false; screen = Screen.History }
             MenuAction.Downloads -> { sheet = null; settingsChild = false; screen = Screen.Downloads }
             MenuAction.Extensions -> { sheet = null; settingsChild = false; screen = Screen.Extensions }
-            MenuAction.Settings -> { sheet = null; settingsChild = false; screen = Screen.Settings }
+            MenuAction.Settings -> { sheet = null; settingsChild = false; settingsCategory = null; screen = Screen.Settings }
             MenuAction.PrivateTab -> sheet = Sheet.Search(private = true)
             MenuAction.HomeScreen -> { sheet = null; t?.let { activity.addToHomeScreen(it.url, it.displayTitle, it.favicon) } }
             MenuAction.InstallApp -> { sheet = null; t?.let { activity.installPwa(it) } }
@@ -714,7 +718,7 @@ fun LatchRoot(activity: MainActivity) {
             TabSwitcher(
                 onClose = { switcher = false; switcherHero = null },
                 onNewTab = { priv -> switcher = false; switcherHero = null; openNew(priv) },
-                onSettings = { switcher = false; switcherHero = null; settingsChild = false; screen = Screen.Settings },
+                onSettings = { switcher = false; switcherHero = null; settingsChild = false; settingsCategory = null; screen = Screen.Settings },
                 onOpenTab = { t, thumb, bounds ->
                     if (thumb != null) startCloseHero(thumb, bounds)
                     Browser.select(t, wake = false)
@@ -784,7 +788,13 @@ fun LatchRoot(activity: MainActivity) {
         ) { sc ->
             when (sc) {
                 Screen.None -> Box(Modifier)
-                Screen.Settings -> SettingsScreen(activity, state = settingsScroll, onBack = { settingsChild = false; screen = Screen.None }, onOpen = { settingsChild = true; screen = it })
+                Screen.Settings -> SettingsScreen(
+                    activity, state = settingsScroll,
+                    category = settingsCategory,
+                    onCategory = { settingsCategory = it },
+                    onBack = { settingsChild = false; settingsCategory = null; screen = Screen.None },
+                    onOpen = { settingsChild = true; screen = it },
+                )
                 Screen.Profiles -> ProfilesScreen(activity, onBack = { screen = Screen.Settings })
                 Screen.History -> HistoryScreen(onBack = { screen = if (settingsChild) Screen.Settings else Screen.None })
                 Screen.Downloads -> DownloadsScreen(activity, onBack = { screen = if (settingsChild) Screen.Settings else Screen.None })

@@ -149,6 +149,15 @@ object Prefs {
     var homeWiki by Pref("homeWiki", true)
     var homeHN by Pref("homeHN", true)
     var homeRecent by Pref("homeRecent", true)
+    var homeDate by Pref("homeDate", true)         // date line on Latch home
+    var homeGreeting by Pref("homeGreeting", true) // greeting line on Latch home
+    var homeClock by Pref("homeClock", true)       // clock on Latch home
+    var homeName by Pref("homeName", "")           // optional name in the greeting
+    var homeSearch by Pref("homeSearch", true)     // search pill on Latch home
+    var homePins by Pref("homePins", true)         // pinned sites row on Latch home
+    var homeCredits by Pref("homeCredits", true)   // data credits line at the bottom
+    var homeHNCount by Pref("homeHNCount", 8)      // Hacker News stories: 3, 5 or 8
+    var homeRecentCount by Pref("homeRecentCount", 6) // recently visited hosts: 3, 6 or 9
     var fahrenheit by Pref("fahrenheit", false)
     var clock by Pref("clock", 0)                  // 0 follow system, 1 12-hour, 2 24-hour
     var weatherCity by Pref("weatherCity", "")

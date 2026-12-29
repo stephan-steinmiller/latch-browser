@@ -115,6 +115,27 @@ import java.util.Date
 
 enum class Screen { None, Settings, Profiles, History, Downloads, Extensions, Passwords, Sync, SyncedTabs, AiProviders }
 
+/** Settings landing-page categories. Picking one opens its own page of options. */
+enum class SettingsCategory(val title: String, val summary: String) {
+    Appearance("Appearance", "Theme, colours, text size, bars and language"),
+    StartPage("Start page", "Homepage, greeting, clock, widgets and shortcuts"),
+    Search("Search", "Engine, suggestions and AI answers"),
+    Sites("Sites & startup", "JavaScript, zoom, autoplay and launching"),
+    Tabs("Tabs & overview", "Sleeping tabs, tab deck and recents"),
+    Privacy("Privacy & security", "Tracking protection, DNS, forget mode and app lock"),
+    AdBlock("Ad blocker", "uBlock Origin and allowed sites"),
+    Stuff("Your stuff", "Passwords, history, downloads, add-ons and widgets"),
+    Sync("Sync & backup", "Firefox Sync and encrypted backups"),
+    Advanced("Advanced", "Experimental features, user agent and debugging"),
+    About("About & updates", "Version, data sources and Latch updates"),
+}
+
+private val WIKI_LANGS = listOf(
+    "en" to "English", "de" to "Deutsch", "fr" to "Français", "es" to "Español",
+    "it" to "Italiano", "pt" to "Português", "nl" to "Nederlands", "pl" to "Polski",
+    "ru" to "Русский", "uk" to "Українська", "ja" to "日本語", "zh" to "中文",
+)
+
 @Composable
 fun FullScreen(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
     BackHandler(onBack = onBack)
@@ -135,6 +156,8 @@ fun FullScreen(title: String, onBack: () -> Unit, actions: @Composable () -> Uni
 fun SettingsScreen(
     activity: MainActivity,
     state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    category: SettingsCategory? = null,
+    onCategory: (SettingsCategory?) -> Unit = {},
     onBack: () -> Unit,
     onOpen: (Screen) -> Unit,
 ) {
@@ -142,6 +165,7 @@ fun SettingsScreen(
     var customEngineName by remember { mutableStateOf(Prefs.customSearchName) }
     var customEngineUrl by remember { mutableStateOf(Prefs.customSearchUrl) }
     var langDialog by remember { mutableStateOf(false) }
+    var wikiLangDialog by remember { mutableStateOf(false) }
     var dohDialog by remember { mutableStateOf(false) }
     var clearDialog by remember { mutableStateOf(false) }
     var fireOnDialog by remember { mutableStateOf(false) }
@@ -199,391 +223,441 @@ fun SettingsScreen(
     }
     LaunchedEffect(Unit) { Engine.refreshExtensions() }
 
-    FullScreen("Settings", onBack) {
+    FullScreen(category?.title ?: "Settings", onBack = { if (category != null) onCategory(null) else onBack() }) {
         LazyColumn(state = state, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 48.dp), modifier = Modifier.navigationBarsPadding()) {
-            item {
-                Spacer(Modifier.height(8.dp))
-                Surface(
-                    onClick = { onOpen(Screen.Profiles) },
-                    shape = RoundedCornerShape(latchCorner(28.dp)),
-                    color = cs.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        ProfileAvatar(Prefs.profile(Prefs.activeProfileId), 42.dp)
-                        Spacer(Modifier.width(14.dp))
-                        Text(Prefs.profileName(Prefs.activeProfileId), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        MIcon(Sym.ArrowForward, "Profiles", tint = cs.onSurfaceVariant)
-                    }
-                }
-            }
-            if (activity.defaultBrowserStatusKnown && !activity.isDefaultBrowser) item {
-                Surface(onClick = { activity.openDefaultBrowserSettings() }, shape = RoundedCornerShape(latchCorner(32.dp)), color = cs.primaryContainer, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                    Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            Modifier.size(52.dp).clip(RoundedCornerShape(latchCorner(16.dp))).background(androidx.compose.ui.res.colorResource(dev.latch.browser.R.color.ic_bg)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            // A fidget-spinner logo: drag around it to spin, tap the card to open the setting.
-                            SpinLogo(size = 36.dp, description = null)
-                        }
-                        Spacer(Modifier.width(16.dp))
-                        Column {
-                            Text("Make Latch your default browser".t, style = MaterialTheme.typography.titleMedium, color = cs.onPrimaryContainer)
-                            Text("Open links from every app in Latch".t, style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer)
+            if (category == null) {
+                item {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        onClick = { onOpen(Screen.Profiles) },
+                        shape = RoundedCornerShape(latchCorner(28.dp)),
+                        color = cs.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            ProfileAvatar(Prefs.profile(Prefs.activeProfileId), 42.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Text(Prefs.profileName(Prefs.activeProfileId), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            MIcon(Sym.ArrowForward, "Profiles", tint = cs.onSurfaceVariant)
                         }
                     }
                 }
-            }
-            if (updatePending()) {
-                item { UpdateCard(onOpenPage = { Browser.open(it, inNewTab = true); onBack() }, modifier = Modifier.padding(top = 12.dp)) }
-                item { Spacer(Modifier.height(12.dp)) }
-            }
-
-            item { SectionLabel("Appearance") }
-            item {
-                ChoiceGroup("Theme", listOf("System", "Light", "Dark"), Prefs.themeMode, index = 0, count = 10) {
-                    Prefs.themeMode = it; apply()
-                }
-            }
-            item { ToggleRow("OLED black", Prefs.oled, 1, 10, "Pure black in dark mode - saves battery on OLED screens") { Prefs.oled = it; apply() } }
-            item {
-                ToggleRow("Dynamic color", Prefs.dynamicColor, 2, 10, "Match your wallpaper (Material You)", enabled = Build.VERSION.SDK_INT >= 31) { Prefs.dynamicColor = it }
-            }
-            item { ChoiceGroup("Websites", listOf("Auto", "Light", "Dark"), Prefs.webTheme, index = 3, count = 10) { Prefs.webTheme = it; apply() } }
-            item { ToggleRow("Hide bar while scrolling", Prefs.autoHideBar, 4, 10, "Slides away as you scroll down a page, back when you scroll up") { Prefs.autoHideBar = it } }
-            item {
-                ChoiceGroup("Swipe up on the bottom bar", listOf("Menu", "Tab overview"), Prefs.barSwipeUp, index = 5, count = 10) { Prefs.barSwipeUp = it }
-            }
-            item {
-                ToggleRow("Interactive swipe up", Prefs.interactiveSwipeUp, 6, 10,
-                    "When Swipe up opens the tab overview, the page follows your finger and shrinks into its card while you drag.",
-                ) { Prefs.interactiveSwipeUp = it }
-            }
-            item {
-                ToggleRow("PWA top bar", Prefs.pwaTopBar, 7, 10,
-                    "Show the Latch toolbar with Back, Reload, Share and Open in browser in installed web apps. Off: the web app uses the whole screen.",
-                ) { Prefs.pwaTopBar = it }
-            }
-            // Latch's own language: the phone's when Latch has it, or one picked here.
-            item { ClickRow("Language", dev.latch.browser.Lang.NAMES[Prefs.language] ?: "System", 8, 10) { langDialog = true } }
-            item { ClickRow("Theme studio", "Accent, corners, bar and wallpaper blend", 9, 10) { studio = true } }
-            item {
-                SettingBlock("Text size · ${Math.round(Prefs.uiTextScale * 100)}%", 0, 2) {
-                    Slider(
-                        value = Prefs.uiTextScale,
-                        onValueChange = { Prefs.uiTextScale = (Math.round(it * 20) / 20f).coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX) },
-                        valueRange = TEXT_SCALE_MIN..TEXT_SCALE_MAX,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("Scales Latch's menus, settings and tabs, not website text. Use the menu's Zoom for pages.".t,
-                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { Prefs.uiTextScale = 1f }) { Text("Reset".t) }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    // Live preview: everything here is normal Compose text, so it grows and shrinks with the slider.
-                    Surface(shape = RoundedCornerShape(latchCorner(18.dp)), color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (activity.defaultBrowserStatusKnown && !activity.isDefaultBrowser) item {
+                    Surface(onClick = { activity.openDefaultBrowserSettings() }, shape = RoundedCornerShape(latchCorner(32.dp)), color = cs.primaryContainer, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                        Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(
-                                Modifier.size(36.dp).clip(CircleShape).background(cs.primaryContainer),
+                                Modifier.size(52.dp).clip(RoundedCornerShape(latchCorner(16.dp))).background(androidx.compose.ui.res.colorResource(dev.latch.browser.R.color.ic_bg)),
                                 contentAlignment = Alignment.Center,
-                            ) { Text("Aa".t, style = MaterialTheme.typography.titleMedium, color = cs.onPrimaryContainer) }
-                            Spacer(Modifier.width(12.dp))
+                            ) {
+                                SpinLogo(size = 36.dp, description = null)
+                            }
+                            Spacer(Modifier.width(16.dp))
                             Column {
-                                Text("The quick brown fox".t, style = MaterialTheme.typography.titleMedium)
-                                Text("Jumps over the lazy dog".t, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                Text("Make Latch your default browser".t, style = MaterialTheme.typography.titleMedium, color = cs.onPrimaryContainer)
+                                Text("Open links from every app in Latch".t, style = MaterialTheme.typography.bodySmall, color = cs.onPrimaryContainer)
                             }
                         }
                     }
                 }
-            }
-            item {
-                SettingBlock("UI scale · ${Math.round(Prefs.uiScale * 100)}%", 1, 2) {
-                    Slider(
-                        value = Prefs.uiScale,
-                        onValueChange = { Prefs.uiScale = (Math.round(it * 20) / 20f).coerceIn(UI_SCALE_MIN, UI_SCALE_MAX) },
-                        valueRange = UI_SCALE_MIN..UI_SCALE_MAX,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("Scales the whole Latch interface: text, spacing, bars, cards and icons together. Pages keep their own zoom.".t,
-                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { Prefs.uiScale = 1f }) { Text("Reset".t) }
-                    }
+                if (updatePending()) {
+                    item { UpdateCard(onOpenPage = { Browser.open(it, inNewTab = true); onBack() }, modifier = Modifier.padding(top = 12.dp)) }
+                    item { Spacer(Modifier.height(12.dp)) }
                 }
-            }
-
-            item { SectionLabel("Search") }
-            item {
-                ClickRow(
-                    "Search engine",
-                    if (Prefs.searchEngine == Search.CUSTOM_ID && Search.customEngine() != null) Search.customEngine()!!.name else Search.engine.name,
-                    0, 2,
-                ) {
-                    customEngineName = Prefs.customSearchName
-                    customEngineUrl = Prefs.customSearchUrl
-                    engineDialog = true
-                }
-            }
-            item { ToggleRow("Search suggestions", Prefs.suggestions, 1, 2, "From DuckDuckGo autocomplete; never in private tabs") { Prefs.suggestions = it } }
-
-            item { SectionLabel("Home") }
-            item {
-                ChoiceGroup("Homepage", listOf("Latch home", "Blank", "A page"), Prefs.homeMode, index = 0, count = if (Prefs.homeMode == 2) 2 else 1) { Prefs.homeMode = it }
-            }
-            if (Prefs.homeMode == 2) item {
-                TextRow("Homepage address", Prefs.homeUrl, "e.g. duckduckgo.com", 1, 2) { Prefs.homeUrl = it }
-            }
-            if (Prefs.homeMode == 1) item {
-                ChoiceGroup("Logo", listOf("Latch Fling", "Latch Spin"), Prefs.blankLogo, index = 0, count = 1) { Prefs.blankLogo = it }
-            }
-            item {
-                Text(
-                    (when (Prefs.homeMode) {
-                        1 -> "New tabs show just the Latch logo, like Arc. Tap it to search."
-                        2 -> "New tabs open this page. Long-press + for a private search."
-                        else -> "Clock, weather, pinned sites, Wikipedia and Hacker News. Customise it below."
-                    }).t,
-                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 14.dp),
-                )
-            }
-            if (Prefs.homeMode == 0) {
-                item { ChoiceGroup("Clock", listOf("System", "12-hour", "24-hour"), Prefs.clock, index = 0, count = 7) { Prefs.clock = it } }
-                item { ToggleRow("Weather", Prefs.homeWeather, 1, 7, "Open-Meteo, no account needed") { Prefs.homeWeather = it } }
-                item { TextRow("Weather city", Prefs.weatherCity, "Leave empty to use your location", 2, 7) { Prefs.weatherCity = it } }
-                item { ToggleRow("Fahrenheit", Prefs.fahrenheit, 3, 7) { Prefs.fahrenheit = it } }
-                item { ToggleRow("Wikipedia", Prefs.homeWiki, 4, 7, "Featured article, news, on this day") { Prefs.homeWiki = it } }
-                item { ToggleRow("Hacker News", Prefs.homeHN, 5, 7) { Prefs.homeHN = it } }
-                item { ToggleRow("Recently visited", Prefs.homeRecent, 6, 7) { Prefs.homeRecent = it } }
-            }
-            item { ToggleRow("Auto-open keyboard", Prefs.autoKeyboard, 0, 1, "Open Search and the keyboard when Latch starts. Off: just open the app and tap + to search.") { Prefs.autoKeyboard = it } }
-
-            item { SectionLabel("Ad blocker") }
-            val adsOn = Prefs.adBlock && Engine.adBlocker?.metaData?.enabled != false
-            item {
-                val ubo = Engine.adBlocker
-                ToggleRow("Block ads", Prefs.adBlock && ubo?.metaData?.enabled != false, 0, if (adsOn) 2 else 1,
-                    when {
-                        Engine.adBlockInstalling.value -> "Setting up uBlock Origin…"
-                        ubo != null -> "uBlock Origin ${ubo.metaData.version} · ads, trackers, malware & annoyances"
-                        else -> "uBlock Origin — open-source, built in"
-                    },
-                ) { Engine.setAdBlock(activity, it) }
-            }
-            if (adsOn) item {
-                ClickRow("Filters & allowed sites", "Choose filter lists, allow ads on sites you support", 1, 2) {
-                    val url = Engine.adBlocker?.metaData?.optionsPageUrl
-                    if (url != null) { Browser.newTab(url); onBack() } else Browser.host?.snack("Turn on the ad blocker first")
-                }
-            }
-
-            item { SectionLabel("Summarize") }
-            item {
-                ToggleRow("AI summaries", Prefs.aiSummary == 1, 0, if (Prefs.aiSummary == 1) 3 else 1,
-                    "Sends the page's text to an AI service for a real summary. Off: key sentences are picked on your device. Never used in private tabs.",
-                ) { Prefs.aiSummary = if (it) 1 else 2 }
-            }
-            if (Prefs.aiSummary == 1) item {
-                ToggleRow("Browse for me", Prefs.browseForMe, 1, 3,
-                    "Show a small Browse for me pill beside each search suggestion. It reads the top results and writes one cited answer.",
-                ) { Prefs.browseForMe = it }
-            }
-            if (Prefs.aiSummary == 1) item {
-                ClickRow("AI provider",
-                    if (Prefs.aiCustomEnabled) "Custom · ${AiSummary.provider(Prefs.aiProvider).name}" else "Pollinations (free, no key)",
-                    2, 3,
-                ) { onOpen(Screen.AiProviders) }
-            }
-
-            item { SectionLabel("Privacy & security") }
-            item { ChoiceGroup("Tracking protection", listOf("Off", "Standard", "Strict"), Prefs.etp, index = 0, count = 7) { Prefs.etp = it; apply() } }
-            item { ToggleRow("HTTPS-only mode", Prefs.httpsOnly, 1, 7, "Upgrade every connection to HTTPS") { Prefs.httpsOnly = it; apply() } }
-            item { ToggleRow("Global Privacy Control", Prefs.gpc, 2, 7, "Tell sites not to sell or share your data") { Prefs.gpc = it; apply() } }
-            item { ToggleRow("Safe Browsing", Prefs.safeBrowsing, 3, 7, "Warn about phishing and malware") { Prefs.safeBrowsing = it; apply() } }
-            item { ClickRow("Secure DNS (DNS over HTTPS)", Engine.dohName(), 4, 7) { dohDialog = true } }
-            item { ClickRow("Clear browsing data", "History, cookies, cache, permissions", 5, 7) { clearDialog = true } }
-            item { ToggleRow("Screenshot restriction", Prefs.noScreenshots, 6, 7, "Blocks screenshots and screen recording, and shows a blank screen when sharing") { Prefs.noScreenshots = it; activity.applyRecentsPrivacy() } }
-
-            item { SectionLabel("Forget & lock") }
-            val fireRows = if (Prefs.forget) 5 else 2
-            val lockRows = if (Prefs.appLock) 1 else 0
-            item {
-                ToggleRow("Forget everything when closed", Prefs.forget, 0, fireRows,
-                    "Every start is a blank slate, like DuckDuckGo: tabs, history, cookies and sign-ins are erased. Fireproofed sites stay signed in.",
-                ) { on -> if (on) fireOnDialog = true else Prefs.forget = false }
-            }
-            if (Prefs.forget) {
-                item { ToggleRow("Ask to fireproof after signing in", Prefs.fireAsk, 1, fireRows, "Offers to keep a site signed in right after you sign in to it") { Prefs.fireAsk = it } }
-                item {
-                    val n = Prefs.fireproof.size
-                    ClickRow("Fireproofed sites", if (n == 0) "None yet: every site is forgotten" else "$n ${if (n == 1) "site stays" else "sites stay"} signed in", 2, fireRows) { fireproofDialog = true }
-                }
-                item { ClickRow("Forget now", "Erase this session and start fresh", 3, fireRows) { burnDialog = true } }
-            }
-            item {
-                ToggleRow("App lock", Prefs.appLock, fireRows - 1, fireRows + lockRows,
-                    "Fingerprint, face or your screen lock to open Latch. Hides Latch's preview in Recents on Android 13+.",
-                ) { on ->
-                    if (!on) {
-                        // Turning the lock off asks first, so someone holding an unlocked phone can't.
-                        if (!activity.canAuthenticate()) { Prefs.appLock = false; activity.applyRecentsPrivacy() }
-                        else activity.authenticate("Turn off app lock", "Confirm it's you") { ok -> if (ok) { Prefs.appLock = false; activity.applyRecentsPrivacy() } }
-                    } else if (!activity.canAuthenticate()) {
-                        Browser.host?.snack("Set up a screen lock or fingerprint in Android settings first", "Settings") {
-                            runCatching { activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)) }
+                item { SectionLabel("Categories") }
+                SettingsCategory.values().forEach { cat ->
+                    item(key = cat.name) {
+                        Surface(
+                            onClick = { onCategory(cat) },
+                            shape = RoundedCornerShape(latchCorner(24.dp)),
+                            color = cs.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        ) {
+                            Row(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(cat.title.t, style = MaterialTheme.typography.titleMedium)
+                                    Text(cat.summary.t, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                MIcon(Sym.ArrowForward, cat.title.t, tint = cs.onSurfaceVariant)
+                            }
                         }
-                    } else activity.authenticate("Turn on app lock", "Confirm it's you") { ok ->
-                        if (ok) { Prefs.appLock = true; activity.applyRecentsPrivacy() }
                     }
                 }
-            }
-
-            if (Prefs.appLock) item {
-                ChoiceGroup("Lock after leaving Latch", listOf("Right away", "1 min", "5 min", "15 min", "30 min"), Prefs.lockAfter, index = fireRows, count = fireRows + 1) { Prefs.lockAfter = it }
-            }
-
-            item { SectionLabel("Tabs & speed") }
-            item {
-                ChoiceGroup("Put idle tabs to sleep", listOf("5 min", "30 min", "2 hours", "Never", "Custom"), Prefs.sleepAfter, index = 0, count = 8) { Prefs.sleepAfter = it; Browser.sleepCheck() }
-            }
-            if (Prefs.sleepAfter == 4) item {
-                SettingBlock("Custom idle time · ${Prefs.sleepCustomMinutes} min", 0, 1) {
-                    Slider(
-                        value = Prefs.sleepCustomMinutes.toFloat(),
-                        onValueChange = { Prefs.sleepCustomMinutes = Math.round(it).coerceIn(1, 240) },
-                        valueRange = 1f..240f,
-                    )
-                    Text("A tab goes to sleep after this many minutes without use. Tabs playing media, on a call, private tabs and sites kept awake never sleep.".t,
-                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                    )
+                item { Spacer(Modifier.height(24.dp)) }
+            } else when (category) {
+                SettingsCategory.Appearance -> {
+                    item {
+                        ChoiceGroup("Theme", listOf("System", "Light", "Dark"), Prefs.themeMode, index = 0, count = 1) {
+                            Prefs.themeMode = it; apply()
+                        }
+                    }
+                    item { ToggleRow("OLED black", Prefs.oled, 0, 1, "Pure black in dark mode - saves battery on OLED screens") { Prefs.oled = it; apply() } }
+                    item {
+                        ToggleRow("Dynamic color", Prefs.dynamicColor, 0, 1, "Match your wallpaper (Material You)", enabled = Build.VERSION.SDK_INT >= 31) { Prefs.dynamicColor = it }
+                    }
+                    item { ChoiceGroup("Websites", listOf("Auto", "Light", "Dark"), Prefs.webTheme, index = 0, count = 1) { Prefs.webTheme = it; apply() } }
+                    item { ToggleRow("Hide bar while scrolling", Prefs.autoHideBar, 0, 1, "Slides away as you scroll down a page, back when you scroll up") { Prefs.autoHideBar = it } }
+                    item {
+                        ChoiceGroup("Swipe up on the bottom bar", listOf("Menu", "Tab overview"), Prefs.barSwipeUp, index = 0, count = 1) { Prefs.barSwipeUp = it }
+                    }
+                    item {
+                        ToggleRow("Interactive swipe up", Prefs.interactiveSwipeUp, 0, 1,
+                            "When Swipe up opens the tab overview, the page follows your finger and shrinks into its card while you drag.",
+                        ) { Prefs.interactiveSwipeUp = it }
+                    }
+                    item {
+                        ToggleRow("PWA top bar", Prefs.pwaTopBar, 0, 1,
+                            "Show the Latch toolbar with Back, Reload, Share and Open in browser in installed web apps. Off: the web app uses the whole screen.",
+                        ) { Prefs.pwaTopBar = it }
+                    }
+                    item { ClickRow("Language", dev.latch.browser.Lang.NAMES[Prefs.language] ?: "System", 0, 1) { langDialog = true } }
+                    item { ClickRow("Theme studio", "Accent, corners, bar and wallpaper blend", 0, 1) { studio = true } }
+                    item {
+                        SettingBlock("Text size · ${Math.round(Prefs.uiTextScale * 100)}%", 0, 1) {
+                            Slider(
+                                value = Prefs.uiTextScale,
+                                onValueChange = { Prefs.uiTextScale = (Math.round(it * 20) / 20f).coerceIn(TEXT_SCALE_MIN, TEXT_SCALE_MAX) },
+                                valueRange = TEXT_SCALE_MIN..TEXT_SCALE_MAX,
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text("Scales Latch's menus, settings and tabs, not website text. Use the menu's Zoom for pages.".t,
+                                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { Prefs.uiTextScale = 1f }) { Text("Reset".t) }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Surface(shape = RoundedCornerShape(latchCorner(18.dp)), color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier.size(36.dp).clip(CircleShape).background(cs.primaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Text("Aa".t, style = MaterialTheme.typography.titleMedium, color = cs.onPrimaryContainer) }
+                                    Spacer(Modifier.width(12.dp))
+                                    Column {
+                                        Text("The quick brown fox".t, style = MaterialTheme.typography.titleMedium)
+                                        Text("Jumps over the lazy dog".t, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item {
+                        SettingBlock("UI scale · ${Math.round(Prefs.uiScale * 100)}%", 0, 1) {
+                            Slider(
+                                value = Prefs.uiScale,
+                                onValueChange = { Prefs.uiScale = (Math.round(it * 20) / 20f).coerceIn(UI_SCALE_MIN, UI_SCALE_MAX) },
+                                valueRange = UI_SCALE_MIN..UI_SCALE_MAX,
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                                Text("Scales the whole Latch interface: text, spacing, bars, cards and icons together. Pages keep their own zoom.".t,
+                                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { Prefs.uiScale = 1f }) { Text("Reset".t) }
+                            }
+                        }
+                    }
                 }
-            }
-            item {
-                SettingBlock("How sleeping works", 1, 8) {
-                    Text("Sleeping tabs save memory and restore your place when reopened. Media, calls, private tabs and sites marked Keep awake are exempt.".t,
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+
+                SettingsCategory.StartPage -> {
+                    item {
+                        ChoiceGroup("Homepage", listOf("Latch home", "Blank", "A page"), Prefs.homeMode, index = 0, count = if (Prefs.homeMode == 2) 2 else 1) { Prefs.homeMode = it }
+                    }
+                    if (Prefs.homeMode == 2) item {
+                        TextRow("Homepage address", Prefs.homeUrl, "e.g. duckduckgo.com", 1, 2) { Prefs.homeUrl = it }
+                    }
+                    if (Prefs.homeMode == 1) item {
+                        ChoiceGroup("Logo", listOf("Latch Fling", "Latch Spin"), Prefs.blankLogo, index = 0, count = 1) { Prefs.blankLogo = it }
+                    }
+                    item {
+                        Text(
+                            (when (Prefs.homeMode) {
+                                1 -> "New tabs show just the Latch logo, like Arc. Tap it to search."
+                                2 -> "New tabs open this page. Long-press + for a private search."
+                                else -> "Clock, weather, pinned sites, Wikipedia and Hacker News. Customise what appears below."
+                            }).t,
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 14.dp),
+                        )
+                    }
+                    if (Prefs.homeMode == 0) {
+                        item { ToggleRow("Show date", Prefs.homeDate, 0, 1, "The weekday and date above the greeting") { Prefs.homeDate = it } }
+                        item { ToggleRow("Show greeting", Prefs.homeGreeting, 0, 1, "Good morning, good afternoon and so on") { Prefs.homeGreeting = it } }
+                        if (Prefs.homeGreeting) item {
+                            TextRow("Your name", Prefs.homeName, "Optional, e.g. Alex", 0, 1) { Prefs.homeName = it }
+                        }
+                        item { ToggleRow("Show clock", Prefs.homeClock, 0, 1) { Prefs.homeClock = it } }
+                        item {
+                            ChoiceGroup("Clock format", listOf("System", "12-hour", "24-hour"), Prefs.clock, enabled = Prefs.homeClock, index = 0, count = 1) { Prefs.clock = it }
+                        }
+                        item { ToggleRow("Search bar", Prefs.homeSearch, 0, 1, "The big Search or type a URL pill") { Prefs.homeSearch = it } }
+                        item { ToggleRow("Pinned sites", Prefs.homePins, 0, 1, "The row of shortcuts under the search bar") { Prefs.homePins = it } }
+                        item { ToggleRow("Weather", Prefs.homeWeather, 0, 1, "Open-Meteo, no account needed") { Prefs.homeWeather = it } }
+                        if (Prefs.homeWeather) {
+                            item { TextRow("Weather city", Prefs.weatherCity, "Leave empty to use your location", 0, 1) { Prefs.weatherCity = it } }
+                            item { ToggleRow("Fahrenheit", Prefs.fahrenheit, 0, 1) { Prefs.fahrenheit = it } }
+                        }
+                        item { ToggleRow("Wikipedia", Prefs.homeWiki, 0, 1, "Featured article, news, on this day") { Prefs.homeWiki = it } }
+                        if (Prefs.homeWiki) item {
+                            val langName = WIKI_LANGS.firstOrNull { it.first == Prefs.wikiLang }?.second ?: "English"
+                            ClickRow("Wikipedia language", langName, 0, 1) { wikiLangDialog = true }
+                        }
+                        item { ToggleRow("Hacker News", Prefs.homeHN, 0, 1, "Top stories from news.ycombinator.com") { Prefs.homeHN = it } }
+                        if (Prefs.homeHN) item {
+                            val counts = listOf(3, 5, 8)
+                            val idx = counts.indexOf(Prefs.homeHNCount).coerceAtLeast(0)
+                            ChoiceGroup("Hacker News stories", listOf("3", "5", "8"), idx, index = 0, count = 1) {
+                                Prefs.homeHNCount = counts[it]
+                            }
+                        }
+                        item { ToggleRow("Recently visited", Prefs.homeRecent, 0, 1, "A Jump back in card with sites from your history") { Prefs.homeRecent = it } }
+                        if (Prefs.homeRecent) item {
+                            val counts = listOf(3, 6, 9)
+                            val idx = counts.indexOf(Prefs.homeRecentCount).coerceAtLeast(0)
+                            ChoiceGroup("Recent sites", listOf("3", "6", "9"), idx, index = 0, count = 1) {
+                                Prefs.homeRecentCount = counts[it]
+                            }
+                        }
+                        item { ToggleRow("Footer credits", Prefs.homeCredits, 0, 1, "The small data-source line at the bottom of the home page") { Prefs.homeCredits = it } }
+                    }
+                    item { ToggleRow("Auto-open keyboard", Prefs.autoKeyboard, 0, 1, "Open Search and the keyboard when Latch starts. Off: just open the app and tap + to search.") { Prefs.autoKeyboard = it } }
                 }
-            }
-            item {
-                ChoiceGroup("Close tabs you haven't used for", listOf("Never", "A day", "A week", "A month"), Prefs.closeAfter, index = 2, count = 8) { Prefs.closeAfter = it; Browser.sleepCheck() }
-            }
-            item {
-                ToggleRow("Connect ahead while typing", Prefs.preconnect, 3, 8,
-                    "Opens the connection to your search engine, and to a site whose address Latch recognises, before you press Go. Never in private tabs.",
-                ) { Prefs.preconnect = it }
-            }
-            item {
-                ToggleRow("Keep switcher position", Prefs.keepSwitcherPosition, 4, 8,
-                    "Closing a tab stays on the card you're viewing instead of jumping to the current tab.",
-                ) { Prefs.keepSwitcherPosition = it }
-            }
-            item {
-                ChoiceGroup("Tab overview stacking", listOf("Rightmost", "Selected", "Leftmost"), Prefs.tabStackOrder, index = 5, count = 8) { Prefs.tabStackOrder = it }
-            }
-            item {
-                ToggleRow("Sort tabs by most recent", Prefs.tabSortRecent, 6, 8,
-                    "Oldest tab on the left and the tab used most recently on the far right, like Android Recents.",
-                ) { Prefs.tabSortRecent = it }
-            }
-            item {
-                ToggleRow("Center second most recent tab", Prefs.centerSecondRecent, 7, 8,
-                    "With Rightmost or Leftmost stacking, open the overview on the second most recent tab so the newest one stays visible beside it.",
-                ) { Prefs.centerSecondRecent = it }
-            }
 
-            item { SectionLabel("Sites") }
-            item { ToggleRow("JavaScript", Prefs.javascript, 0, 6) { Prefs.javascript = it; apply() } }
-            item { ToggleRow("Always allow zoom", Prefs.forceZoom, 1, 6, "Pinch-zoom even when a site blocks it") { Prefs.forceZoom = it; apply() } }
-            item { ChoiceGroup("Autoplay", listOf("Allow", "No sound", "Block"), Prefs.autoplay, index = 2, count = 6) { Prefs.autoplay = it } }
-            item { ToggleRow("Desktop site by default", Prefs.desktopDefault, 3, 6) { Prefs.desktopDefault = it } }
-            item {
-                ToggleRow("Restore tabs on launch", Prefs.restoreTabs && !Prefs.forget, 4, 6,
-                    if (Prefs.forget) "Off while Forget everything when closed is on" else null, enabled = !Prefs.forget,
-                ) { Prefs.restoreTabs = it }
-            }
-            item {
-                ChoiceGroup("When Latch starts", listOf("Last tab", "New tab", "Homepage"), Prefs.startupMode, index = 5, count = 6) { Prefs.startupMode = it }
-            }
-            item {
-                Text(
-                    if (Prefs.forget || !Prefs.restoreTabs) "Tabs are not restored, so Last tab opens search instead."
-                    else "Last tab returns to the page you were on. New tab opens search. Homepage opens your configured homepage.",
-                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 14.dp),
-                )
-            }
-
-            item { SectionLabel("Your stuff") }
-            item {
-                val n = dev.latch.browser.data.Vault.logins.size
-                ClickRow("Passwords, passkeys & autofill", if (n == 0) "Save passwords, cards and addresses · passkeys" else "$n saved ${if (n == 1) "password" else "passwords"} · passkeys · cards · addresses", 0, 5) { onOpen(Screen.Passwords) }
-            }
-            item {
-                // Counted off the main thread: a long history made opening Settings stutter.
-                var pages by remember { mutableStateOf<Int?>(null) }
-                val hv = HistoryStore.version.intValue
-                LaunchedEffect(hv, Prefs.activeProfileId) { pages = withContext(Dispatchers.IO) { runCatching { HistoryStore.count() }.getOrDefault(0) } }
-                ClickRow("History", pages?.let { "$it pages" } ?: "Pages you've visited", 1, 5) { onOpen(Screen.History) }
-            }
-            item { ClickRow("Downloads", "${Downloads.all().size} files", 2, 5) { onOpen(Screen.Downloads) } }
-            item { ClickRow("Add-ons", "${Engine.extensions.size} installed · uBlock Origin, Dark Reader…", 3, 5) { onOpen(Screen.Extensions) } }
-            item {
-                val chosen = Prefs.widgetPinList().size
-                ClickRow("Pins widget", if (chosen == 0) "All pins" else "$chosen selected", 4, 5) { openPinsDialog() }
-            }
-
-            item { SectionLabel("Sync") }
-            item {
-                val signed = FirefoxSync.signedIn
-                ClickRow("Firefox Sync",
-                    when {
-                        !FirefoxSync.available -> "Not configured in this build"
-                        signed -> "${FirefoxSync.email.ifBlank { Prefs.syncEmail }} · ${syncAgo(FirefoxSync.lastSync)}"
-                        else -> "Sync tabs, pins and passwords with Firefox or Zen"
-                    },
-                    0, 1,
-                ) { onOpen(Screen.Sync) }
-            }
-
-            item { SectionLabel("Backup & restore") }
-            item { ClickRow("Encrypted backup", "Profiles, settings, history and saved passwords", 0, 1) { backupChoice = true } }
-
-            item { SectionLabel("Advanced") }
-            item {
-                ToggleRow("Experimental web features", Prefs.experimentalWeb, 0, 4,
-                    "WebGPU, CSS masonry, cross-page view transitions and Web MIDI before Firefox ships them on Android. Restart Latch after changing.",
-                ) { Prefs.experimentalWeb = it; apply() }
-            }
-            item {
-                ToggleRow("Show Latch in user agent", Prefs.uaLatch, 1, 4, "Websites see “Latch/${dev.latch.browser.BuildConfig.VERSION_NAME}” after Firefox. Off by default: Google and some sites reject unknown browser tokens.") {
-                    Prefs.uaLatch = it; Browser.applyUserAgent()
+                SettingsCategory.Search -> {
+                    item {
+                        ClickRow(
+                            "Search engine",
+                            if (Prefs.searchEngine == Search.CUSTOM_ID && Search.customEngine() != null) Search.customEngine()!!.name else Search.engine.name,
+                            0, 1,
+                        ) {
+                            customEngineName = Prefs.customSearchName
+                            customEngineUrl = Prefs.customSearchUrl
+                            engineDialog = true
+                        }
+                    }
+                    item { ToggleRow("Search suggestions", Prefs.suggestions, 0, 1, "From DuckDuckGo autocomplete; never in private tabs") { Prefs.suggestions = it } }
+                    item {
+                        ToggleRow("AI summaries", Prefs.aiSummary == 1, 0, 1,
+                            "Sends the page's text to an AI service for a real summary. Off: key sentences are picked on your device. Never used in private tabs.",
+                        ) { Prefs.aiSummary = if (it) 1 else 2 }
+                    }
+                    if (Prefs.aiSummary == 1) item {
+                        ToggleRow("Browse for me", Prefs.browseForMe, 0, 1,
+                            "Show a small Browse for me pill beside each search suggestion. It reads the top results and writes one cited answer.",
+                        ) { Prefs.browseForMe = it }
+                    }
+                    if (Prefs.aiSummary == 1) item {
+                        ClickRow("AI provider",
+                            if (Prefs.aiCustomEnabled) "Custom · ${AiSummary.provider(Prefs.aiProvider).name}" else "Pollinations (free, no key)",
+                            0, 1,
+                        ) { onOpen(Screen.AiProviders) }
+                    }
                 }
-            }
-            item { ToggleRow("Remote debugging", Prefs.remoteDebugging, 2, 4, "Debug pages from desktop Firefox via USB") { Prefs.remoteDebugging = it; apply() } }
-            item { ClickRow("about:config", "Every Gecko preference, for experts", 3, 4) { Browser.newTab("about:config"); onBack() } }
 
-            item { SectionLabel("Updates") }
-            item { UpdateSection(onOpenPage = { Browser.open(it, inNewTab = true); onBack() }) }
+                SettingsCategory.Sites -> {
+                    item { ToggleRow("JavaScript", Prefs.javascript, 0, 1) { Prefs.javascript = it; apply() } }
+                    item { ToggleRow("Always allow zoom", Prefs.forceZoom, 0, 1, "Pinch-zoom even when a site blocks it") { Prefs.forceZoom = it; apply() } }
+                    item { ChoiceGroup("Autoplay", listOf("Allow", "No sound", "Block"), Prefs.autoplay, index = 0, count = 1) { Prefs.autoplay = it } }
+                    item { ToggleRow("Desktop site by default", Prefs.desktopDefault, 0, 1) { Prefs.desktopDefault = it } }
+                    item { ToggleRow("Connect ahead while typing", Prefs.preconnect, 0, 1, "Opens the connection to your search engine, and to a site whose address Latch recognises, before you press Go. Never in private tabs.") { Prefs.preconnect = it } }
+                    item {
+                        ToggleRow("Restore tabs on launch", Prefs.restoreTabs && !Prefs.forget, 0, 1,
+                            if (Prefs.forget) "Off while Forget everything when closed is on" else null, enabled = !Prefs.forget,
+                        ) { Prefs.restoreTabs = it }
+                    }
+                    item {
+                        ChoiceGroup("When Latch starts", listOf("Last tab", "New tab", "Homepage"), Prefs.startupMode, index = 0, count = 1) { Prefs.startupMode = it }
+                    }
+                    item {
+                        Text(
+                            if (Prefs.forget || !Prefs.restoreTabs) "Tabs are not restored, so Last tab opens search instead."
+                            else "Last tab returns to the page you were on. New tab opens search. Homepage opens your configured homepage.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 14.dp),
+                        )
+                    }
+                }
 
-            item { SectionLabel("About") }
-            item {
-                SettingBlock("Latch ${dev.latch.browser.BuildConfig.VERSION_NAME}", 0, 1) {
-                    Text(
-                        "Based on Ark by visiuun · GeckoView ${org.mozilla.geckoview.BuildConfig.MOZ_APP_VERSION}\n" +
-                            "Material 3 Expressive · PolyForm Noncommercial 1.0.0 + Ark terms\n" +
-                            "Data: Open-Meteo, OpenStreetMap, Wikipedia, Hacker News and DuckDuckGo.",
-                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-                    )
+                SettingsCategory.Tabs -> {
+                    item {
+                        ChoiceGroup("Put idle tabs to sleep", listOf("5 min", "30 min", "2 hours", "Never", "Custom"), Prefs.sleepAfter, index = 0, count = if (Prefs.sleepAfter == 4) 2 else 1) { Prefs.sleepAfter = it; Browser.sleepCheck() }
+                    }
+                    if (Prefs.sleepAfter == 4) item {
+                        SettingBlock("Custom idle time · ${Prefs.sleepCustomMinutes} min", 1, 2) {
+                            Slider(
+                                value = Prefs.sleepCustomMinutes.toFloat(),
+                                onValueChange = { Prefs.sleepCustomMinutes = Math.round(it).coerceIn(1, 240) },
+                                valueRange = 1f..240f,
+                            )
+                            Text("A tab goes to sleep after this many minutes without use. Tabs playing media, on a call, private tabs and sites kept awake never sleep.".t,
+                                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    item {
+                        SettingBlock("How sleeping works", 0, 1) {
+                            Text("Sleeping tabs save memory and restore your place when reopened. Media, calls, private tabs and sites marked Keep awake are exempt.".t,
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    item {
+                        ChoiceGroup("Close tabs you haven't used for", listOf("Never", "A day", "A week", "A month"), Prefs.closeAfter, index = 0, count = 1) { Prefs.closeAfter = it; Browser.sleepCheck() }
+                    }
+                    item {
+                        ToggleRow("Keep switcher position", Prefs.keepSwitcherPosition, 0, 1,
+                            "Closing a tab stays on the card you're viewing instead of jumping to the current tab.",
+                        ) { Prefs.keepSwitcherPosition = it }
+                    }
+                    item {
+                        ChoiceGroup("Tab overview stacking", listOf("Rightmost", "Selected", "Leftmost"), Prefs.tabStackOrder, index = 0, count = 1) { Prefs.tabStackOrder = it }
+                    }
+                    item {
+                        ToggleRow("Sort tabs by most recent", Prefs.tabSortRecent, 0, 1,
+                            "Oldest tab on the left and the tab used most recently on the far right, like Android Recents.",
+                        ) { Prefs.tabSortRecent = it }
+                    }
+                    item {
+                        ToggleRow("Center second most recent tab", Prefs.centerSecondRecent, 0, 1,
+                            "With Rightmost or Leftmost stacking, open the overview on the second most recent tab so the newest one stays visible beside it.",
+                        ) { Prefs.centerSecondRecent = it }
+                    }
+                }
+
+                SettingsCategory.Privacy -> {
+                    item { ChoiceGroup("Tracking protection", listOf("Off", "Standard", "Strict"), Prefs.etp, index = 0, count = 1) { Prefs.etp = it; apply() } }
+                    item { ToggleRow("HTTPS-only mode", Prefs.httpsOnly, 0, 1, "Upgrade every connection to HTTPS") { Prefs.httpsOnly = it; apply() } }
+                    item { ToggleRow("Global Privacy Control", Prefs.gpc, 0, 1, "Tell sites not to sell or share your data") { Prefs.gpc = it; apply() } }
+                    item { ToggleRow("Safe Browsing", Prefs.safeBrowsing, 0, 1, "Warn about phishing and malware") { Prefs.safeBrowsing = it; apply() } }
+                    item { ClickRow("Secure DNS (DNS over HTTPS)", Engine.dohName(), 0, 1) { dohDialog = true } }
+                    item { ClickRow("Clear browsing data", "History, cookies, cache, permissions", 0, 1) { clearDialog = true } }
+                    item { ToggleRow("Screenshot restriction", Prefs.noScreenshots, 0, 1, "Blocks screenshots and screen recording, and shows a blank screen when sharing") { Prefs.noScreenshots = it; activity.applyRecentsPrivacy() } }
+
+                    item { SectionLabel("Forget & lock") }
+                    val fireRows = if (Prefs.forget) 5 else 2
+                    val lockRows = if (Prefs.appLock) 1 else 0
+                    item {
+                        ToggleRow("Forget everything when closed", Prefs.forget, 0, fireRows,
+                            "Every start is a blank slate, like DuckDuckGo: tabs, history, cookies and sign-ins are erased. Fireproofed sites stay signed in.",
+                        ) { on -> if (on) fireOnDialog = true else Prefs.forget = false }
+                    }
+                    if (Prefs.forget) {
+                        item { ToggleRow("Ask to fireproof after signing in", Prefs.fireAsk, 1, fireRows, "Offers to keep a site signed in right after you sign in to it") { Prefs.fireAsk = it } }
+                        item {
+                            val n = Prefs.fireproof.size
+                            ClickRow("Fireproofed sites", if (n == 0) "None yet: every site is forgotten" else "$n ${if (n == 1) "site stays" else "sites stay"} signed in", 2, fireRows) { fireproofDialog = true }
+                        }
+                        item { ClickRow("Forget now", "Erase this session and start fresh", 3, fireRows) { burnDialog = true } }
+                    }
+                    item {
+                        ToggleRow("App lock", Prefs.appLock, fireRows - 1, fireRows + lockRows,
+                            "Fingerprint, face or your screen lock to open Latch. Hides Latch's preview in Recents on Android 13+.",
+                        ) { on ->
+                            if (!on) {
+                                if (!activity.canAuthenticate()) { Prefs.appLock = false; activity.applyRecentsPrivacy() }
+                                else activity.authenticate("Turn off app lock", "Confirm it's you") { ok -> if (ok) { Prefs.appLock = false; activity.applyRecentsPrivacy() } }
+                            } else if (!activity.canAuthenticate()) {
+                                Browser.host?.snack("Set up a screen lock or fingerprint in Android settings first", "Settings") {
+                                    runCatching { activity.startActivity(android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS)) }
+                                }
+                            } else activity.authenticate("Turn on app lock", "Confirm it's you") { ok ->
+                                if (ok) { Prefs.appLock = true; activity.applyRecentsPrivacy() }
+                            }
+                        }
+                    }
+                    if (Prefs.appLock) item {
+                        ChoiceGroup("Lock after leaving Latch", listOf("Right away", "1 min", "5 min", "15 min", "30 min"), Prefs.lockAfter, index = fireRows, count = fireRows + 1) { Prefs.lockAfter = it }
+                    }
+                }
+
+                SettingsCategory.AdBlock -> {
+                    val adsOn = Prefs.adBlock && Engine.adBlocker?.metaData?.enabled != false
+                    item {
+                        val ubo = Engine.adBlocker
+                        ToggleRow("Block ads", Prefs.adBlock && ubo?.metaData?.enabled != false, 0, if (adsOn) 2 else 1,
+                            when {
+                                Engine.adBlockInstalling.value -> "Setting up uBlock Origin…"
+                                ubo != null -> "uBlock Origin ${ubo.metaData.version} · ads, trackers, malware & annoyances"
+                                else -> "uBlock Origin - open-source, built in"
+                            },
+                        ) { Engine.setAdBlock(activity, it) }
+                    }
+                    if (adsOn) item {
+                        ClickRow("Filters & allowed sites", "Choose filter lists, allow ads on sites you support", 1, 2) {
+                            val url = Engine.adBlocker?.metaData?.optionsPageUrl
+                            if (url != null) { Browser.newTab(url); onBack() } else Browser.host?.snack("Turn on the ad blocker first")
+                        }
+                    }
+                }
+
+                SettingsCategory.Stuff -> {
+                    item {
+                        val n = dev.latch.browser.data.Vault.logins.size
+                        ClickRow("Passwords, passkeys & autofill", if (n == 0) "Save passwords, cards and addresses · passkeys" else "$n saved ${if (n == 1) "password" else "passwords"} · passkeys · cards · addresses", 0, 5) { onOpen(Screen.Passwords) }
+                    }
+                    item {
+                        var pages by remember { mutableStateOf<Int?>(null) }
+                        val hv = HistoryStore.version.intValue
+                        LaunchedEffect(hv, Prefs.activeProfileId) { pages = withContext(Dispatchers.IO) { runCatching { HistoryStore.count() }.getOrDefault(0) } }
+                        ClickRow("History", pages?.let { "$it pages" } ?: "Pages you've visited", 1, 5) { onOpen(Screen.History) }
+                    }
+                    item { ClickRow("Downloads", "${Downloads.all().size} files", 2, 5) { onOpen(Screen.Downloads) } }
+                    item { ClickRow("Add-ons", "${Engine.extensions.size} installed · uBlock Origin, Dark Reader…", 3, 5) { onOpen(Screen.Extensions) } }
+                    item {
+                        val chosen = Prefs.widgetPinList().size
+                        ClickRow("Pins widget", if (chosen == 0) "All pins" else "$chosen selected", 4, 5) { openPinsDialog() }
+                    }
+                }
+
+                SettingsCategory.Sync -> {
+                    item {
+                        val signed = FirefoxSync.signedIn
+                        ClickRow("Firefox Sync",
+                            when {
+                                !FirefoxSync.available -> "Not configured in this build"
+                                signed -> "${FirefoxSync.email.ifBlank { Prefs.syncEmail }} · ${syncAgo(FirefoxSync.lastSync)}"
+                                else -> "Sync tabs, pins and passwords with Firefox or Zen"
+                            },
+                            0, 1,
+                        ) { onOpen(Screen.Sync) }
+                    }
+                    item { ClickRow("Encrypted backup", "Profiles, settings, history and saved passwords", 0, 1) { backupChoice = true } }
+                }
+
+                SettingsCategory.Advanced -> {
+                    item {
+                        ToggleRow("Experimental web features", Prefs.experimentalWeb, 0, 1,
+                            "WebGPU, CSS masonry, cross-page view transitions and Web MIDI before Firefox ships them on Android. Restart Latch after changing.",
+                        ) { Prefs.experimentalWeb = it; apply() }
+                    }
+                    item {
+                        ToggleRow("Show Latch in user agent", Prefs.uaLatch, 0, 1, "Websites see “Latch/${dev.latch.browser.BuildConfig.VERSION_NAME}” after Firefox. Off by default: Google and some sites reject unknown browser tokens.") {
+                            Prefs.uaLatch = it; Browser.applyUserAgent()
+                        }
+                    }
+                    item { ToggleRow("Remote debugging", Prefs.remoteDebugging, 0, 1, "Debug pages from desktop Firefox via USB") { Prefs.remoteDebugging = it; apply() } }
+                    item { ClickRow("about:config", "Every Gecko preference, for experts", 0, 1) { Browser.newTab("about:config"); onBack() } }
+                }
+
+                SettingsCategory.About -> {
+                    item { SectionLabel("Updates") }
+                    item { UpdateSection(onOpenPage = { Browser.open(it, inNewTab = true); onBack() }) }
+                    item { SectionLabel("About") }
+                    item {
+                        SettingBlock("Latch ${dev.latch.browser.BuildConfig.VERSION_NAME}", 0, 1) {
+                            Text(
+                                "Based on Ark by visiuun · GeckoView ${org.mozilla.geckoview.BuildConfig.MOZ_APP_VERSION}\n" +
+                                    "Material 3 Expressive · PolyForm Noncommercial 1.0.0 + Ark terms\n" +
+                                    "Data: Open-Meteo, OpenStreetMap, Wikipedia, Hacker News and DuckDuckGo.",
+                                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         }
     }
-
     if (langDialog) AlertDialog(
         onDismissRequest = { langDialog = false },
         title = { Text("Language".t) },
@@ -598,6 +672,21 @@ fun SettingsScreen(
             }
         },
         confirmButton = { TextButton({ langDialog = false }) { Text("Done".t) } },
+    )
+
+    if (wikiLangDialog) AlertDialog(
+        onDismissRequest = { wikiLangDialog = false },
+        title = { Text("Wikipedia language".t) },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                WIKI_LANGS.forEach { (code, name) ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(latchCorner(14.dp))).selectable(selected = Prefs.wikiLang == code, role = androidx.compose.ui.semantics.Role.RadioButton) { Prefs.wikiLang = code; wikiLangDialog = false }.heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(Prefs.wikiLang == code, null); Spacer(Modifier.width(10.dp)); Text(name)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ wikiLangDialog = false }) { Text("Done".t) } },
     )
 
     if (backupChoice) AlertDialog(

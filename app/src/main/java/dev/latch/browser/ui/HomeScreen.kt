@@ -119,12 +119,18 @@ private fun HomeHeader() {
         }
     }
     Spacer(Modifier.height(20.dp))
-    Text(
+    if (Prefs.homeDate) Text(
         now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d")), style = MaterialTheme.typography.titleMedium,
         color = cs.primary,
     )
-    Text(greeting, style = MaterialTheme.typography.displayMedium, modifier = Modifier.padding(top = 4.dp))
-    Text(
+    if (Prefs.homeGreeting) {
+        val name = Prefs.homeName.trim()
+        Text(
+            if (name.isBlank()) greeting else "$greeting, $name",
+            style = MaterialTheme.typography.displayMedium, modifier = Modifier.padding(top = 4.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+        )
+    }
+    if (Prefs.homeClock) Text(
         clock, style = MaterialTheme.typography.displayLarge.copy(fontSize = 60.sp, lineHeight = 64.sp),
         fontWeight = FontWeight.Black, color = cs.onSurface.copy(alpha = 0.92f),
     )
@@ -147,7 +153,7 @@ fun HomeScreen(activity: MainActivity, onSearch: () -> Unit) {
         Spacer(Modifier.height(12.dp))
 
         // Search pill
-        Surface(onClick = onSearch, shape = CircleShape, color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().height(56.dp)) {
+        if (Prefs.homeSearch) Surface(onClick = onSearch, shape = CircleShape, color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().height(56.dp)) {
             Row(Modifier.padding(start = 18.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 MIcon(Sym.Search, null, tint = cs.onSurfaceVariant)
                 Spacer(Modifier.width(14.dp))
@@ -160,7 +166,7 @@ fun HomeScreen(activity: MainActivity, onSearch: () -> Unit) {
 
         // Pinned sites with expressive shapes
         val shown = Prefs.pinsFor(Prefs.activeSpace)
-        if (shown.isNotEmpty()) {
+        if (Prefs.homePins && shown.isNotEmpty()) {
             SectionLabel(Prefs.spaces.firstOrNull { it.id == Prefs.activeSpace }?.name?.let { "$it pins" } ?: "Pinned")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(10.dp), maxItemsInEachRow = 4, modifier = Modifier.fillMaxWidth()) {
                 shown.forEachIndexed { i, pin ->
@@ -186,10 +192,10 @@ fun HomeScreen(activity: MainActivity, onSearch: () -> Unit) {
         if (Prefs.homeHN) HackerNewsCard()
         if (Prefs.homeRecent) RecentCard()
 
-        Text("Weather: Open-Meteo.com (CC BY 4.0) · Places: © OpenStreetMap contributors · Wikipedia (CC BY-SA) · Hacker News API · Engine: Mozilla GeckoView".t,
+        if (Prefs.homeCredits) Text("Weather: Open-Meteo.com (CC BY 4.0) · Places: © OpenStreetMap contributors · Wikipedia (CC BY-SA) · Hacker News API · Engine: Mozilla GeckoView".t,
             style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
             modifier = Modifier.padding(top = 28.dp, bottom = 36.dp),
-        )
+        ) else Spacer(Modifier.height(36.dp))
     }
 }
 
@@ -442,11 +448,13 @@ fun NetImage(url: String, modifier: Modifier) {
 @Composable
 private fun HackerNewsCard() {
     val cs = MaterialTheme.colorScheme
-    var stories by remember { mutableStateOf(Net.peek<List<Net.Story>>("hn")) }
-    LaunchedEffect(Unit) {
-        if (Net.fresh("hn", Net.NEWS_AGE)) return@LaunchedEffect
-        val fetched = runCatching { Net.hackerNews(8) }.getOrDefault(emptyList())
-        if (fetched.isNotEmpty()) stories = Net.remember("hn", fetched) else if (stories == null) stories = emptyList()
+    val count = Prefs.homeHNCount.coerceIn(1, 8)
+    val key = "hn|$count"
+    var stories by remember(count) { mutableStateOf(Net.peek<List<Net.Story>>(key)) }
+    LaunchedEffect(count) {
+        if (Net.fresh(key, Net.NEWS_AGE)) return@LaunchedEffect
+        val fetched = runCatching { Net.hackerNews(count) }.getOrDefault(emptyList())
+        if (fetched.isNotEmpty()) stories = Net.remember(key, fetched) else if (stories == null) stories = emptyList()
     }
     SectionLabel("Hacker News")
     Card {
@@ -485,9 +493,10 @@ private fun HackerNewsCard() {
 @Composable
 private fun RecentCard() {
     val cs = MaterialTheme.colorScheme
+    val count = Prefs.homeRecentCount.coerceIn(1, 12)
     var recent by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
     val v = HistoryStore.version.intValue
-    LaunchedEffect(v, Prefs.activeProfileId) { recent = withContext(Dispatchers.IO) { runCatching { HistoryStore.recent(30) }.getOrDefault(emptyList()) }.distinctBy { android.net.Uri.parse(it.url).host }.take(6) }
+    LaunchedEffect(v, Prefs.activeProfileId, count) { recent = withContext(Dispatchers.IO) { runCatching { HistoryStore.recent(maxOf(30, count)) }.getOrDefault(emptyList()) }.distinctBy { android.net.Uri.parse(it.url).host }.take(count) }
     if (recent.isEmpty()) return
     SectionLabel("Jump back in")
     Card {
