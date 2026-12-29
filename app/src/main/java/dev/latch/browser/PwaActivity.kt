@@ -105,6 +105,9 @@ class PwaActivity : ComponentActivity() {
     private var helperPort: WebExtension.Port? = null
     private var nextIconRequest = 0
     private var pendingIconRequest: Pair<Int, (String?) -> Unit>? = null
+    private var geckoView: PullGeckoView? = null
+    private var resumed = false
+    private var needReload = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -216,8 +219,13 @@ class PwaActivity : ComponentActivity() {
             }
 
             override fun onCrash(session: GeckoSession) {
-                val at = pageUrl
-                session.loadUri(at)
+                recoverFromLostPage(session)
+            }
+
+            override fun onKill(session: GeckoSession) {
+                // The content process was reclaimed while the app was in the background. Reload it when
+                // the PWA comes back instead of leaving a frozen black GeckoView.
+                recoverFromLostPage(session)
             }
         }
         s.permissionDelegate = object : GeckoSession.PermissionDelegate {
@@ -332,20 +340,62 @@ class PwaActivity : ComponentActivity() {
         }
     }
 
+    private fun recoverFromLostPage(dead: GeckoSession? = null) {
+        if (dead != null && session !== dead) return
+        if (!resumed) {
+            needReload = true
+            return
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            if (dead != null && session !== dead) return@post
+            if (!resumed) {
+                needReload = true
+                return@post
+            }
+            val pwa = currentPwa ?: return@post
+            runCatching { session?.close() }
+            session = null
+            val next = Intent(this, PwaActivity::class.java).putExtra(EXTRA_ID, pwa.id)
+            if (pageUrl.startsWith("http")) next.putExtra(EXTRA_URL, pageUrl)
+            loadPwa(next)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
-        session?.setActive(true)
-        session?.setFocused(true)
+        resumed = true
+        if (needReload) {
+            needReload = false
+            recoverFromLostPage()
+            return
+        }
+        val s = session
+        if (s != null) {
+            s.setActive(true)
+            s.setFocused(true)
+            // A PWA task can come back with its old surface lost. Recreate GeckoView's surface once the
+            // window is visible again, otherwise the page stays black even though the session is active.
+            geckoView?.post {
+                if (session === s) {
+                    s.setActive(true)
+                    s.setFocused(true)
+                    geckoView?.requestNewSurface()
+                }
+            }
+        }
     }
 
     override fun onPause() {
+        resumed = false
         session?.setActive(false)
+        session?.setFocused(false)
         super.onPause()
     }
 
     override fun onDestroy() {
         runCatching { session?.close() }
         session = null
+        geckoView = null
         super.onDestroy()
     }
 
@@ -447,6 +497,7 @@ class PwaActivity : ComponentActivity() {
                                 pull = 0f
                                 if (d >= pullTrigger) { refreshing = true; session.reload() }
                             }
+                            geckoView = this
                         } },
                         update = { view -> if (view.session !== session) view.setSession(session) },
                         modifier = Modifier.fillMaxSize().settledImePadding(imeSource, imeTarget, ime, density),

@@ -595,7 +595,19 @@ fun TabSwitcher(
                                     } else if (deckMode) {
                                         val focus = (pager.currentPage + pager.currentPageOffsetFraction)
                                             .coerceIn(0f, (list.size - 1).toFloat())
-                                        alpha = deckAlpha(page - focus)
+                                        val d = page - focus
+                                        alpha = deckAlpha(d)
+                                        // The topmost end of the deck is the biggest card; every card behind
+                                        // it shrinks by a tiny amount, so the newest rightmost card stands out.
+                                        val steps = if (stackMode == 0) {
+                                            val rightEdge = kotlin.math.min(1f, (list.size - 1) - focus)
+                                            (rightEdge - d).coerceAtLeast(0f)
+                                        } else {
+                                            val leftEdge = kotlin.math.max(-1f, -focus)
+                                            (d - leftEdge).coerceAtLeast(0f)
+                                        }
+                                        val s = (1f - 0.03f * steps).coerceIn(0.84f, 1f)
+                                        scaleX = s; scaleY = s
                                     }
                                 },
                             contentAlignment = Alignment.Center,
