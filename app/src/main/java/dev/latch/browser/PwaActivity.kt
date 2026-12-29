@@ -228,6 +228,12 @@ class PwaActivity : ComponentActivity() {
                 recoverFromLostPage(session)
             }
         }
+        s.promptDelegate = object : GeckoSession.PromptDelegate {
+            override fun onRequestCertificate(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.CertificateRequest,
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> = GeckoResult.fromValue(prompt.dismiss())
+        }
         s.permissionDelegate = object : GeckoSession.PermissionDelegate {
             override fun onContentPermissionRequest(
                 session: GeckoSession,

@@ -1339,6 +1339,10 @@ object Browser {
         override fun onPopupPrompt(session: GeckoSession, prompt: PromptDelegate.PopupPrompt) = ask(prompt) { Req.Popup(prompt, it) }
         override fun onBeforeUnloadPrompt(session: GeckoSession, prompt: PromptDelegate.BeforeUnloadPrompt) = ask(prompt) { Req.BeforeUnload(prompt, it) }
         override fun onRepostConfirmPrompt(session: GeckoSession, prompt: PromptDelegate.RepostConfirmPrompt) = ask(prompt) { Req.Repost(prompt, it) }
+        // A site asking for a client certificate (cardmarket.com does this on Samsung devices): Latch has no
+        // certificate picker, so decline it. Leaving the prompt unanswered used to stall the whole page load.
+        override fun onRequestCertificate(session: GeckoSession, prompt: PromptDelegate.CertificateRequest) =
+            GeckoResult.fromValue(prompt.dismiss())
 
         // A sign-in form was submitted: offer to save (or update) the password. This is also how fire mode
         // knows you just signed in.
