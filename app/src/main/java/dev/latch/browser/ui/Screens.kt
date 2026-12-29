@@ -419,7 +419,6 @@ fun SettingsScreen(
                                 Prefs.homeRecentCount = counts[it]
                             }
                         }
-                        item { ToggleRow("Footer credits", Prefs.homeCredits, 0, 1, "The small data-source line at the bottom of the home page") { Prefs.homeCredits = it } }
                     }
                     item { ToggleRow("Auto-open keyboard", Prefs.autoKeyboard, 0, 1, "Open Search and the keyboard when Latch starts. Off: just open the app and tap + to search.") { Prefs.autoKeyboard = it } }
                 }

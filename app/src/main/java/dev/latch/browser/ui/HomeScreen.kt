@@ -192,10 +192,7 @@ fun HomeScreen(activity: MainActivity, onSearch: () -> Unit) {
         if (Prefs.homeHN) HackerNewsCard()
         if (Prefs.homeRecent) RecentCard()
 
-        if (Prefs.homeCredits) Text("Weather: Open-Meteo.com (CC BY 4.0) · Places: © OpenStreetMap contributors · Wikipedia (CC BY-SA) · Hacker News API · Engine: Mozilla GeckoView".t,
-            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-            modifier = Modifier.padding(top = 28.dp, bottom = 36.dp),
-        ) else Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(36.dp))
     }
 }
 
