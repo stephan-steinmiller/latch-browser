@@ -24,9 +24,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imeAnimationSource
 import androidx.compose.foundation.layout.imeAnimationTarget
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -379,6 +379,7 @@ class PwaActivity : ComponentActivity() {
                 if (session === s) {
                     s.setActive(true)
                     s.setFocused(true)
+                    geckoView?.requestApplyInsets()
                     geckoView?.requestNewSurface()
                 }
             }
@@ -406,10 +407,12 @@ class PwaActivity : ComponentActivity() {
         // end GeckoView at its settled height (one resize per show/hide, none per frame) so a field
         // scrolled under the keyboard comes back into view when typing resumes.
         val live = Pwas.installed.firstOrNull { it.id == pwa.id } ?: pwa
-        val ime = WindowInsets.isImeVisible
+        val density = LocalDensity.current
+        // Read the real IME inset, not the animation/visibility flag: switching to the PWA from an app
+        // that had the keyboard open can leave that flag stale and reserve a black strip at the bottom.
+        val ime = WindowInsets.ime.getBottom(density) > 0
         val imeSource = WindowInsets.imeAnimationSource
         val imeTarget = WindowInsets.imeAnimationTarget
-        val density = LocalDensity.current
         val bg = remember(live.backgroundColor, live.themeColor) {
             runCatching { AndroidColor.parseColor(live.backgroundColor ?: live.themeColor ?: "#101014") }
                 .getOrDefault(AndroidColor.parseColor("#101014"))
