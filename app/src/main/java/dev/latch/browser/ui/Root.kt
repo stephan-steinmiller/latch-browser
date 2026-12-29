@@ -550,6 +550,10 @@ fun LatchRoot(activity: MainActivity) {
                     else HomeScreen(activity, onSearch = { sheet = Sheet.Search() })
                 }
                 if (finding && tab != null) FindBar(tab, onClose = { finding = false }, modifier = Modifier.align(Alignment.TopCenter))
+                // While a tapped card grows into the page, keep the live page behind it covered so the tab
+                // isn't visible twice (once full screen and once as the growing card). The screenshot reaches
+                // the full page before this cover and the hero disappear together.
+                if (closeHero != null) Box(Modifier.fillMaxSize().background(cs.surface))
             }
             if (barShown) Spacer(
                 Modifier.layout { measurable, constraints ->
