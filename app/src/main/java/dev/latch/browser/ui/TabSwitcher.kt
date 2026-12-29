@@ -95,6 +95,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -607,6 +608,18 @@ fun TabSwitcher(
                                         .coerceIn(0f, (list.size - 1).toFloat())
                                     (1f - (page - focus).absoluteValue * 1.8f).coerceIn(0f, 1f)
                                 }) else ({ 1f }),
+                                iconScale = if (deckMode) ({
+                                    val focus = (pager.currentPage + pager.currentPageOffsetFraction)
+                                        .coerceIn(0f, (list.size - 1).toFloat())
+                                    val d = page - focus
+                                    val s = if (stackMode == 0) {
+                                        if (d < 0f) 1f + d * 0.2f else 1f
+                                    } else {
+                                        if (d > 0f) 1f - d * 0.2f else 1f
+                                    }
+                                    s.coerceIn(0.55f, 1f)
+                                }) else ({ 1f }),
+                                iconAtEnd = deckMode && stackMode == 2,
                                 onOpen = { thumb, bounds -> onOpenTab(t, thumb, bounds) },
                                 onCloseTab = { Browser.close(t, wake = false) },
                                 space = spaceOf(t),
@@ -992,6 +1005,8 @@ private fun TabCard(
     onCloseTab: () -> Unit,
     modifier: Modifier = Modifier,
     headerAlpha: () -> Float = { 1f },
+    iconScale: () -> Float = { 1f },
+    iconAtEnd: Boolean = false,
     space: Space? = null,
     onMoveSpace: (() -> Unit)? = null,
     onCardBounds: ((Rect) -> Unit)? = null,
@@ -1073,16 +1088,53 @@ private fun TabCard(
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(Modifier.fillMaxWidth().graphicsLayer { alpha = headerAlpha() }.padding(bottom = if (compact) 0.dp else 10.dp, start = if (compact) 4.dp else 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Favicon(t.favicon, t.host, if (compact) 20.dp else 30.dp, container = cs.surfaceContainerHigh)
-            Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
-            Text(
-                t.displayTitle, style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
-                color = if (compact) cs.onSurfaceVariant else cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-            )
-            // A sleeping tab: its page isn't loaded, it comes back when you open it.
-            if (t.asleep) MIcon(Sym.Bedtime, "Asleep", Modifier.padding(horizontal = 4.dp).size(if (compact) 14.dp else 16.dp), tint = cs.onSurfaceVariant)
-            if (compact) IconButton(onClick = onCloseTab, modifier = Modifier.size(44.dp)) { MIcon(Sym.Close, "Close tab", Modifier.size(18.dp), tint = cs.onSurfaceVariant) }
+        if (compact) {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Favicon(t.favicon, t.host, 20.dp, container = cs.surfaceContainerHigh)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    t.displayTitle, style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                if (t.asleep) MIcon(Sym.Bedtime, "Asleep", Modifier.padding(horizontal = 4.dp).size(14.dp), tint = cs.onSurfaceVariant)
+                IconButton(onClick = onCloseTab, modifier = Modifier.size(44.dp)) { MIcon(Sym.Close, "Close tab", Modifier.size(18.dp), tint = cs.onSurfaceVariant) }
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 10.dp, start = 2.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val icon = @Composable {
+                    Favicon(t.favicon, t.host, 30.dp, container = cs.surfaceContainerHigh)
+                }
+                val scaledIcon = @Composable {
+                    Box(
+                        Modifier.graphicsLayer {
+                            val s = iconScale()
+                            scaleX = s; scaleY = s
+                            transformOrigin = TransformOrigin(if (iconAtEnd) 1f else 0f, 0f)
+                        }
+                    ) { icon() }
+                }
+                val title = @Composable {
+                    Text(
+                        t.displayTitle, style = MaterialTheme.typography.titleLarge,
+                        color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).graphicsLayer { alpha = headerAlpha() },
+                    )
+                }
+                if (iconAtEnd) {
+                    title()
+                    if (t.asleep) MIcon(Sym.Bedtime, "Asleep", Modifier.padding(horizontal = 4.dp).size(16.dp).graphicsLayer { alpha = headerAlpha() }, tint = cs.onSurfaceVariant)
+                    Spacer(Modifier.width(10.dp))
+                    scaledIcon()
+                } else {
+                    scaledIcon()
+                    Spacer(Modifier.width(10.dp))
+                    title()
+                    if (t.asleep) MIcon(Sym.Bedtime, "Asleep", Modifier.padding(horizontal = 4.dp).size(16.dp).graphicsLayer { alpha = headerAlpha() }, tint = cs.onSurfaceVariant)
+                }
+            }
         }
         val shape = RoundedCornerShape(latchCorner(if (compact) 20.dp else 28.dp))
         Box(
