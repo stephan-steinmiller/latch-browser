@@ -602,6 +602,11 @@ fun TabSwitcher(
                             TabCard(
                                 t, compact = false,
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                headerAlpha = if (deckMode) ({
+                                    val focus = (pager.currentPage + pager.currentPageOffsetFraction)
+                                        .coerceIn(0f, (list.size - 1).toFloat())
+                                    (1f - (page - focus).absoluteValue * 1.8f).coerceIn(0f, 1f)
+                                }) else ({ 1f }),
                                 onOpen = { thumb, bounds -> onOpenTab(t, thumb, bounds) },
                                 onCloseTab = { Browser.close(t, wake = false) },
                                 space = spaceOf(t),
@@ -986,6 +991,7 @@ private fun TabCard(
     onOpen: (ImageBitmap?, Rect) -> Unit,
     onCloseTab: () -> Unit,
     modifier: Modifier = Modifier,
+    headerAlpha: () -> Float = { 1f },
     space: Space? = null,
     onMoveSpace: (() -> Unit)? = null,
     onCardBounds: ((Rect) -> Unit)? = null,
@@ -1067,7 +1073,7 @@ private fun TabCard(
             },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Row(Modifier.fillMaxWidth().padding(bottom = if (compact) 0.dp else 10.dp, start = if (compact) 4.dp else 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().graphicsLayer { alpha = headerAlpha() }.padding(bottom = if (compact) 0.dp else 10.dp, start = if (compact) 4.dp else 2.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Favicon(t.favicon, t.host, if (compact) 20.dp else 30.dp, container = cs.surfaceContainerHigh)
             Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
             Text(
