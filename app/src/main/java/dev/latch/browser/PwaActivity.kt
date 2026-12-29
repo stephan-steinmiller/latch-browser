@@ -232,7 +232,7 @@ class PwaActivity : ComponentActivity() {
             override fun onRequestCertificate(
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.CertificateRequest,
-            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> = GeckoResult.fromValue(prompt.dismiss())
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> = GeckoResult.fromValue(prompt.confirm(""))
         }
         s.permissionDelegate = object : GeckoSession.PermissionDelegate {
             override fun onContentPermissionRequest(
