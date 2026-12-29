@@ -510,31 +510,44 @@ fun TabSwitcher(
                     )
                     val stackMode = Prefs.tabStackOrder
                     val selectedOnTop = stackMode == 1
-                    // Fan spacing for the left/right stacking modes: the card furthest from the topmost end
-                    // tucks in progressively closer, like a deck spread out from right to left (or left to right).
-                    val fanStep = cardWidth * 0.78f
-                    val fanX: FloatArray? = remember(list.size, stackMode, cardWidth) {
-                        if (selectedOnTop || list.size < 2) null else {
-                            val ratio = 0.55f
-                            val xs = FloatArray(list.size)
-                            if (stackMode == 0) {
-                                // Rightmost on top: full gap near the right, shrinking toward the left.
-                                xs[list.size - 1] = 0f
-                                var gap = fanStep
-                                for (i in list.size - 2 downTo 0) {
-                                    xs[i] = xs[i + 1] - gap
-                                    gap *= ratio
-                                }
-                            } else {
-                                // Leftmost on top: full gap near the left, shrinking toward the right.
-                                xs[0] = 0f
-                                var gap = fanStep
-                                for (i in 1 until list.size) {
-                                    xs[i] = xs[i - 1] + gap
-                                    gap *= ratio
-                                }
-                            }
-                            xs
+                    // A moving 4-card deck: the focused card, two older cards tucked to its left for
+                    // rightmost-on-top (or one older card left of it), and one newer card beside it.
+                    // Only this window is visible; as the finger moves, the window shifts and the gaps are
+                    // recalculated for the new four cards. The far end of the fan is always the tightest.
+                    val deckMode = !selectedOnTop && list.size > 1
+                    val pageStep = cardWidth * 0.78f
+                    val sideMargin = sidePad.coerceAtLeast(0f)
+                    val nearGap = sideMargin * 0.60f
+                    val farGap = sideMargin * 0.40f
+                    val offscreenX = screenW * 0.5f + cardWidth
+                    fun deckX(d: Float): Float = if (stackMode == 0) {
+                        // Rightmost on top: visible window d in [-2, 1]; gaps grow toward the right.
+                        when {
+                            d <= -2f -> -(nearGap + farGap) + (d + 2f) * farGap
+                            d <= -1f -> -nearGap + (d + 1f) * farGap
+                            d <= 0f -> d * nearGap
+                            else -> d * pageStep
+                        }
+                    } else {
+                        // Leftmost on top: visible window d in [-1, 2]; gaps grow toward the left.
+                        when {
+                            d <= -1f -> -pageStep + (d + 1f) * pageStep
+                            d <= 0f -> d * pageStep
+                            d <= 1f -> d * nearGap
+                            else -> nearGap + (d - 1f) * farGap
+                        }
+                    }
+                    fun deckAlpha(d: Float): Float = if (stackMode == 0) {
+                        when {
+                            d < -2f -> ((d + 2.5f) / 0.5f).coerceIn(0f, 1f)
+                            d > 1f -> ((1.5f - d) / 0.5f).coerceIn(0f, 1f)
+                            else -> 1f
+                        }
+                    } else {
+                        when {
+                            d < -1f -> ((d + 1.5f) / 0.5f).coerceIn(0f, 1f)
+                            d > 2f -> ((2.5f - d) / 0.5f).coerceIn(0f, 1f)
+                            else -> 1f
                         }
                     }
                     HorizontalPager(
@@ -559,14 +572,15 @@ fun TabSwitcher(
                             // cards instead of recomposing every one of them on every frame.
                             Modifier.fillMaxSize()
                                 .offset {
-                                    val xs = fanX
-                                    if (xs == null || list.size < 2) IntOffset.Zero else {
+                                    if (!deckMode) IntOffset.Zero else {
                                         val focus = (pager.currentPage + pager.currentPageOffsetFraction)
                                             .coerceIn(0f, (list.size - 1).toFloat())
-                                        val i0 = focus.toInt().coerceIn(0, list.size - 1)
-                                        val i1 = (i0 + 1).coerceAtMost(list.size - 1)
-                                        val xf = xs[i0] + (xs[i1] - xs[i0]) * (focus - i0)
-                                        val txDp = (xs[page] - page * fanStep) - (xf - focus * fanStep)
+                                        val d = page - focus
+                                        val a = deckAlpha(d)
+                                        val target = if (a <= 0.001f) {
+                                            if (d < 0f) -offscreenX else offscreenX
+                                        } else deckX(d)
+                                        val txDp = target - d * pageStep
                                         IntOffset((txDp * density).roundToInt(), 0)
                                     }
                                 }
@@ -577,6 +591,10 @@ fun TabSwitcher(
                                         val s = 1f - 0.08f * offset
                                         scaleX = s; scaleY = s
                                         translationY = 8.dp.toPx() * offset
+                                    } else if (deckMode) {
+                                        val focus = (pager.currentPage + pager.currentPageOffsetFraction)
+                                            .coerceIn(0f, (list.size - 1).toFloat())
+                                        alpha = deckAlpha(page - focus)
                                     }
                                 },
                             contentAlignment = Alignment.Center,

@@ -242,27 +242,32 @@ fun SettingsScreen(
 
             item { SectionLabel("Appearance") }
             item {
-                ChoiceGroup("Theme", listOf("System", "Light", "Dark"), Prefs.themeMode, index = 0, count = 9) {
+                ChoiceGroup("Theme", listOf("System", "Light", "Dark"), Prefs.themeMode, index = 0, count = 10) {
                     Prefs.themeMode = it; apply()
                 }
             }
-            item { ToggleRow("OLED black", Prefs.oled, 1, 9, "Pure black in dark mode - saves battery on OLED screens") { Prefs.oled = it; apply() } }
+            item { ToggleRow("OLED black", Prefs.oled, 1, 10, "Pure black in dark mode - saves battery on OLED screens") { Prefs.oled = it; apply() } }
             item {
-                ToggleRow("Dynamic color", Prefs.dynamicColor, 2, 9, "Match your wallpaper (Material You)", enabled = Build.VERSION.SDK_INT >= 31) { Prefs.dynamicColor = it }
+                ToggleRow("Dynamic color", Prefs.dynamicColor, 2, 10, "Match your wallpaper (Material You)", enabled = Build.VERSION.SDK_INT >= 31) { Prefs.dynamicColor = it }
             }
-            item { ChoiceGroup("Websites", listOf("Auto", "Light", "Dark"), Prefs.webTheme, index = 3, count = 9) { Prefs.webTheme = it; apply() } }
-            item { ToggleRow("Hide bar while scrolling", Prefs.autoHideBar, 4, 9, "Slides away as you scroll down a page, back when you scroll up") { Prefs.autoHideBar = it } }
+            item { ChoiceGroup("Websites", listOf("Auto", "Light", "Dark"), Prefs.webTheme, index = 3, count = 10) { Prefs.webTheme = it; apply() } }
+            item { ToggleRow("Hide bar while scrolling", Prefs.autoHideBar, 4, 10, "Slides away as you scroll down a page, back when you scroll up") { Prefs.autoHideBar = it } }
             item {
-                ChoiceGroup("Swipe up on the bottom bar", listOf("Menu", "Tab overview"), Prefs.barSwipeUp, index = 5, count = 9) { Prefs.barSwipeUp = it }
+                ChoiceGroup("Swipe up on the bottom bar", listOf("Menu", "Tab overview"), Prefs.barSwipeUp, index = 5, count = 10) { Prefs.barSwipeUp = it }
             }
             item {
-                ToggleRow("Interactive swipe up", Prefs.interactiveSwipeUp, 6, 9,
+                ToggleRow("Interactive swipe up", Prefs.interactiveSwipeUp, 6, 10,
                     "When Swipe up opens the tab overview, the page follows your finger and shrinks into its card while you drag.",
                 ) { Prefs.interactiveSwipeUp = it }
             }
+            item {
+                ToggleRow("PWA top bar", Prefs.pwaTopBar, 7, 10,
+                    "Show the Latch toolbar with Back, Reload, Share and Open in browser in installed web apps. Off: the web app uses the whole screen.",
+                ) { Prefs.pwaTopBar = it }
+            }
             // Latch's own language: the phone's when Latch has it, or one picked here.
-            item { ClickRow("Language", dev.latch.browser.Lang.NAMES[Prefs.language] ?: "System", 7, 9) { langDialog = true } }
-            item { ClickRow("Theme studio", "Accent, corners, bar and wallpaper blend", 8, 9) { studio = true } }
+            item { ClickRow("Language", dev.latch.browser.Lang.NAMES[Prefs.language] ?: "System", 8, 10) { langDialog = true } }
+            item { ClickRow("Theme studio", "Accent, corners, bar and wallpaper blend", 9, 10) { studio = true } }
             item {
                 SettingBlock("Text size · ${Math.round(Prefs.uiTextScale * 100)}%", 0, 2) {
                     Slider(

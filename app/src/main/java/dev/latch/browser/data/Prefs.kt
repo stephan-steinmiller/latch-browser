@@ -190,6 +190,7 @@ object Prefs {
     var autoHideBar by Pref("autoHideBar", true)   // slide the bottom bar away while scrolling down a page
     var barSwipeUp by Pref("barSwipeUp", 0)        // swipe up on the bottom bar: 0 menu, 1 tab overview
     var interactiveSwipeUp by Pref("interactiveSwipeUp", true) // swipe up to the tab overview follows the finger live
+    var pwaTopBar by Pref("pwaTopBar", false)      // show Latch's toolbar in installed web apps
     var aiSummary by Pref("aiSummary", 0)          // 0 ask, 1 use AI (Pollinations), 2 on-device only
     var browseForMe by Pref("browseForMe", true)   // show the Browse for me pill on the search sheet
     var aiCustomEnabled by Pref("aiCustomEnabled", false) // use a user-configured provider instead of Pollinations

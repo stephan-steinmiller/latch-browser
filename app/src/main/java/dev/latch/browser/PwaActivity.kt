@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,13 +27,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imeAnimationSource
 import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -47,7 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
@@ -362,7 +370,9 @@ class PwaActivity : ComponentActivity() {
         }
         val bgColor = androidx.compose.ui.graphics.Color(bg)
         val cs = MaterialTheme.colorScheme
+        val showTopBar = Prefs.pwaTopBar
         val lightStatusBar = if (!ready) androidx.core.graphics.ColorUtils.calculateLuminance(bg) > 0.5
+            else if (showTopBar) cs.surface.luminance() > 0.5f
             else androidx.core.graphics.ColorUtils.calculateLuminance(statusBarColor) > 0.5
         SideEffect {
             WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = lightStatusBar
@@ -380,11 +390,48 @@ class PwaActivity : ComponentActivity() {
         LaunchedEffect(loading) { if (!loading) { kotlinx.coroutines.delay(250); refreshing = false } }
         Box(Modifier.fillMaxSize().background(bgColor)) {
             Column(Modifier.fillMaxSize()) {
-                Box(
-                    Modifier.fillMaxWidth()
-                        .background(androidx.compose.ui.graphics.Color(statusBarColor))
-                        .windowInsetsTopHeight(WindowInsets.statusBars),
-                )
+                if (showTopBar) {
+                    Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 1.dp) {
+                        Row(
+                            Modifier.fillMaxWidth().statusBarsPadding().height(52.dp).padding(start = 4.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = { if (canGoBack) session.goBack() else finishAndRemoveTask() }) {
+                                MIcon(Sym.ArrowBack, "Back")
+                            }
+                            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                                Text(pageTitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    runCatching { Uri.parse(pageUrl).host }.getOrNull() ?: pageUrl,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = { if (loading) session.stop() else session.reload() }) {
+                                MIcon(if (loading) Sym.Close else Sym.Refresh, if (loading) "Stop" else "Reload")
+                            }
+                            IconButton(onClick = {
+                                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                                    .putExtra(Intent.EXTRA_TEXT, pageUrl)
+                                runCatching { startActivity(Intent.createChooser(send, "Share link")) }
+                            }) { MIcon(Sym.Share, "Share") }
+                            IconButton(onClick = {
+                                startActivity(
+                                    Intent(this@PwaActivity, MainActivity::class.java)
+                                        .setAction(Intent.ACTION_VIEW).setData(Uri.parse(pageUrl))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                                finish()
+                            }) { MIcon(Sym.OpenInBrowser, "Open in Latch") }
+                        }
+                    }
+                } else {
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .background(androidx.compose.ui.graphics.Color(statusBarColor))
+                            .windowInsetsTopHeight(WindowInsets.statusBars),
+                    )
+                }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     val shownPull = animateFloatAsState(
                         if (refreshing) pullTrigger else pull,
