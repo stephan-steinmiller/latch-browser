@@ -511,6 +511,7 @@ fun LatchRoot(activity: MainActivity) {
                             }
                             // Android autofill: password managers (Google, Bitwarden, 1Password…) can fill pages.
                             it.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+                            it.autofillEnabled = Prefs.systemAutofill
                             gecko = it
                         }
                     },

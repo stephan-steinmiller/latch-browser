@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -499,6 +500,9 @@ class PwaActivity : ComponentActivity() {
                     )
                     AndroidView(
                         factory = { ctx -> PullGeckoView(ctx).apply {
+                            // Android autofill: password managers (Proton Pass, Bitwarden, 1Password…) can fill pages.
+                            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+                            autofillEnabled = Prefs.systemAutofill
                             setSession(session)
                             installHalvedSettledKeyboardHeight(imeSource, imeTarget) { true }
                             onPull = { d -> pull = d }
@@ -508,7 +512,10 @@ class PwaActivity : ComponentActivity() {
                             }
                             geckoView = this
                         } },
-                        update = { view -> if (view.session !== session) view.setSession(session) },
+                        update = { view ->
+                            if (view.autofillEnabled != Prefs.systemAutofill) view.autofillEnabled = Prefs.systemAutofill
+                            if (view.session !== session) view.setSession(session)
+                        },
                         modifier = Modifier.fillMaxSize().settledImePadding(imeSource, imeTarget, ime, density),
                     )
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter).height(2.dp))

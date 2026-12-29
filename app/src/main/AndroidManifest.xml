@@ -215,5 +215,12 @@
             android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>
+
+        <!-- Password managers query this browser contract to see if page autofill is forwarded to
+             Android's autofill framework. GeckoView always uses Android autofill. -->
+        <provider
+            android:name=".browser.AutofillThirdPartyModeProvider"
+            android:authorities="${applicationId}.AutofillThirdPartyModeContentProvider"
+            android:exported="true" />
     </application>
 </manifest>
