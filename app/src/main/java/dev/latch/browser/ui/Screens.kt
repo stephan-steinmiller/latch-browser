@@ -480,6 +480,24 @@ fun SettingsScreen(
 
                 SettingsCategory.Tabs -> {
                     item {
+                        ChoiceGroup("Memory saving", listOf("Relaxed", "Balanced", "Aggressive"), Prefs.tabMemoryPolicy, index = 0, count = 2) {
+                            Prefs.tabMemoryPolicy = it
+                            Browser.sleepCheck()
+                        }
+                    }
+                    item {
+                        SettingBlock("How memory saving works", 1, 2) {
+                            Text(
+                                when (Prefs.tabMemoryPolicy) {
+                                    0 -> "Relaxed keeps tabs loaded and lets Android reclaim memory only when it actually needs it. Best for switching back and forth without reloads."
+                                    1 -> "Balanced keeps more pages loaded on high-memory phones and unloads idle background tabs only under real memory pressure."
+                                    else -> "Aggressive unloads background tabs soon after Latch goes to the background or memory pressure starts. Saves the most memory, reloads more often."
+                                }.t,
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    item {
                         ChoiceGroup("Put idle tabs to sleep", listOf("5 min", "30 min", "2 hours", "Never", "Custom"), Prefs.sleepAfter, index = 0, count = if (Prefs.sleepAfter == 4) 2 else 1) { Prefs.sleepAfter = it; Browser.sleepCheck() }
                     }
                     if (Prefs.sleepAfter == 4) item {

@@ -598,13 +598,22 @@ object Browser {
     /** Settings › Tabs › "Close unused tabs": never, after a day, a week or a month. */
     private fun closeAfter(): Long = when (Prefs.closeAfter) { 1 -> 24 * 60 * MINUTE; 2 -> 7 * 24 * 60 * MINUTE; 3 -> 30L * 24 * 60 * MINUTE; else -> Long.MAX_VALUE }
 
-    /** How many pages may stay alive at once before the least recently used go to sleep; scales with the phone's memory. */
-    private val maxAwake: Int by lazy {
+    /**
+     * How many pages may stay alive at once before the least recently used go to sleep. Relaxed (the
+     * default) has no proactive cap and leaves reclaiming to Android; Balanced keeps a generous cap;
+     * Aggressive uses the old low cap and drops tabs at the first background memory trim.
+     */
+    private fun maxAwake(): Int {
+        if (Prefs.tabMemoryPolicy == 0) return Int.MAX_VALUE
         val am = app.getSystemService(android.app.ActivityManager::class.java)
         val info = android.app.ActivityManager.MemoryInfo().also { runCatching { am?.getMemoryInfo(it) } }
         val gb = info.totalMem / (1024.0 * 1024 * 1024)
-        // Never more than 1.6.7 allowed (the tab in front plus five), fewer on phones with less memory.
-        when { am?.isLowRamDevice == true || gb < 3.5 -> 3; gb < 6.5 -> 4; else -> 6 }
+        val lowRam = am?.isLowRamDevice == true
+        return if (Prefs.tabMemoryPolicy == 2) {
+            when { lowRam || gb < 3.5 -> 3; gb < 6.5 -> 4; else -> 6 }
+        } else {
+            when { lowRam || gb < 3.5 -> 4; gb < 6.5 -> 6; gb < 12 -> 8; else -> 10 }
+        }
     }
 
     /**
@@ -665,10 +674,10 @@ object Browser {
         val candidates = tabs.filter { canSleep(it, pressure > 0) }.sortedBy { it.lastUsed }
         // The two pages you were on last stay ready to flip back to, unless memory is really short.
         val spare = if (pressure >= 2) 0 else 2
-        var over = awake - maxAwake
+        var over = awake - maxAwake()
         candidates.dropLast(spare).forEach { t ->
             val idle = now - t.lastUsed
-            if (pressure >= 2 || (pressure == 1 && idle > 5 * MINUTE) || idle > after || over > 0) { sleep(t, atOnce = pressure >= 2); over-- }
+            if (pressure >= 2 || idle > after || over > 0) { sleep(t, atOnce = pressure >= 2); over-- }
         }
     }
 
@@ -692,7 +701,8 @@ object Browser {
         Engine.commitPrefs()
         main.removeCallbacks(sleeper)
         main.removeCallbacks(backgroundSleeper)
-        main.postDelayed(backgroundSleeper, 5 * MINUTE + 5_000)
+        val after = sleepAfter()
+        if (after != Long.MAX_VALUE) main.postDelayed(backgroundSleeper, after + 5_000)
         val t = current ?: return
         val s = t.session ?: return
         if (keepActive || !s.isOpen || t.fullscreen || t.mediaRecording || Media.holds(t, false)) return

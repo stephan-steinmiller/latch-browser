@@ -53,10 +53,19 @@ class LatchApp : Application() {
         // Tab previews and decoded pictures come back from disk; let them go as soon as Latch isn't on screen.
         if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) { SessionStore.trimMemory(); Net.trimMemory() }
         // The phone is short of memory: every page that can be brought back later goes to sleep now, which is
-        // far cheaper than Android killing Latch and starting it from nothing next time.
-        val short = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
-            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
-        if (short) Browser.sleepCheck(2)
+        // far cheaper than Android killing Latch and starting it from nothing next time. How early this kicks
+        // in follows the user's Memory saving setting: Relaxed waits for genuine pressure or the end of the
+        // background LRU, Balanced starts at moderate pressure, Aggressive already reacts to a normal
+        // background trim.
+        val policy = Prefs.tabMemoryPolicy
+        val pressure = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            when (policy) {
+                0 -> level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
+                1 -> level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE
+                else -> level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+            }
+        if (pressure) Browser.sleepCheck(2)
     }
 
     override fun onLowMemory() {
