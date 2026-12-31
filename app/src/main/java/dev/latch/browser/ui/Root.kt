@@ -103,7 +103,7 @@ sealed interface Sheet {
 private data class TabSwitch(val direction: Int, val key: Int, val oldThumb: ImageBitmap?, val durationMs: Int = 240)
 
 /** A card growing into the full page (or a page shrinking into the focused card). */
-private data class CloseHero(val bitmap: ImageBitmap, val from: Rect, val to: Rect)
+private data class CloseHero(val bitmap: ImageBitmap, val from: Rect, val to: Rect, val allowRounded: Boolean = true)
 
 /** The outgoing-page snapshot is kept for a future cross-fade; the shipped swipe is the clean slide/fade. */
 private const val SHOW_OLD_PAGE_GHOST = false
@@ -352,11 +352,13 @@ fun LatchRoot(activity: MainActivity) {
         if (Browser.current?.id == t.id && !switcher && screen == Screen.None && sheet == null && !t.loading) saveCurrentThumb()
     }
 
-    fun startCloseHero(bitmap: ImageBitmap, from: Rect) {
+    fun startCloseHero(bitmap: ImageBitmap, from: Rect, alreadyFullPage: Boolean = false) {
         val to = pageRect.value
         if (to.width <= 0f || from.width <= 0f) return
         closeHeroJob?.cancel()
-        closeHero = CloseHero(bitmap, from, to)
+        // A card pulled down has already grown to the full page; keep its snapshot as a flat full-page
+        // cover, without the rounded card corners it just animated away.
+        closeHero = CloseHero(bitmap, if (alreadyFullPage) to else from, to, allowRounded = !alreadyFullPage)
         closeHeroProgress.floatValue = 0f
         closeHeroJob = swipeScope.launch {
             animate(0f, 1f, animationSpec = tween(340, easing = FastOutSlowInEasing)) { value, _ ->
@@ -757,8 +759,8 @@ fun LatchRoot(activity: MainActivity) {
                 onClose = { switcher = false; switcherHero = null },
                 onNewTab = { priv -> switcher = false; switcherHero = null; openNew(priv) },
                 onSettings = { switcher = false; switcherHero = null; settingsChild = false; settingsCategory = null; screen = Screen.Settings },
-                onOpenTab = { t, thumb, bounds ->
-                    if (thumb != null) startCloseHero(thumb, bounds)
+                onOpenTab = { t, thumb, bounds, expanded ->
+                    if (thumb != null) startCloseHero(thumb, bounds, alreadyFullPage = expanded)
                     Browser.select(t, wake = false)
                     switcherHero = null
                     switcher = false
@@ -861,8 +863,8 @@ fun LatchRoot(activity: MainActivity) {
             HeroOverlay(
                 bitmap = hero.bitmap,
                 rect = lerpRect(hero.from, hero.to, p),
-                corner = latchCorner(28.dp) * (1f - p),
-                elevation = 12.dp * (1f - p),
+                corner = if (hero.allowRounded) latchCorner(28.dp) * (1f - p) else 0.dp,
+                elevation = if (hero.allowRounded) 12.dp * (1f - p) else 0.dp,
             )
         }
 

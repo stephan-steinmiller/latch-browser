@@ -179,7 +179,7 @@ fun TabSwitcher(
     onClose: () -> Unit,
     onNewTab: (Boolean) -> Unit,
     onSettings: () -> Unit,
-    onOpenTab: (Tab, ImageBitmap?, Rect) -> Unit = { t, _, _ -> Browser.select(t, wake = false); onClose() },
+    onOpenTab: (Tab, ImageBitmap?, Rect, Boolean) -> Unit = { t, _, _, _ -> Browser.select(t, wake = false); onClose() },
     openHero: ImageBitmap? = null,
     heroTabId: Long? = null,
     heroStartRect: Rect = Rect.Zero,
@@ -247,7 +247,7 @@ fun TabSwitcher(
             pullThumb = null
             pullFrom = Rect.Zero
             pullProgress.floatValue = 0f
-            if (open) onOpenTab(t, bmp, heroStartRect)
+            if (open) onOpenTab(t, bmp, heroStartRect, true)
         }
     }
 
@@ -457,7 +457,7 @@ fun TabSwitcher(
                         items(list, key = { it.id }) { t ->
                             TabCard(
                                 t, compact = true, modifier = Modifier.animateItem(),
-                                onOpen = { thumb, bounds -> onOpenTab(t, thumb, bounds) },
+                                onOpen = { thumb, bounds -> onOpenTab(t, thumb, bounds, false) },
                                 onCloseTab = { Browser.close(t, wake = false) },
                                 space = spaceOf(t),
                                 onMoveSpace = if (Prefs.spaces.isEmpty()) null else ({ moveTab = t }),
@@ -636,7 +636,7 @@ fun TabSwitcher(
                                     s.coerceIn(0.55f, 1f)
                                 }) else ({ 1f }),
                                 iconAtEnd = deckMode && stackMode == 2,
-                                onOpen = { thumb, bounds -> onOpenTab(t, thumb, bounds) },
+                                onOpen = { thumb, bounds -> onOpenTab(t, thumb, bounds, false) },
                                 onCloseTab = { Browser.close(t, wake = false) },
                                 space = spaceOf(t),
                                 onMoveSpace = if (Prefs.spaces.isEmpty()) null else ({ moveTab = t }),
