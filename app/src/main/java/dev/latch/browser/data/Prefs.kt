@@ -208,7 +208,7 @@ object Prefs {
     var aiApiKey by Pref("aiApiKey", "")
 
     // Tabs
-    var tabMemoryPolicy by Pref("tabMemoryPolicy", 0) // 0 relaxed (default), 1 balanced, 2 aggressive
+    var tabMemoryPolicy by Pref("tabMemoryPolicy", 1) // 0 relaxed, 1 balanced (default), 2 aggressive
     var sleepAfter by Pref("sleepAfter", 1)        // put idle tabs to sleep after: 0 five minutes, 1 half an hour, 2 two hours, 3 never, 4 custom
     var sleepCustomMinutes by Pref("sleepCustomMinutes", 15) // used when sleepAfter == 4
     var closeAfter by Pref("closeAfter", 0)        // close tabs not used for: 0 never, 1 a day, 2 a week, 3 a month

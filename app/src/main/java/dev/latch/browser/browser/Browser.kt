@@ -639,8 +639,8 @@ object Browser {
     private fun closeAfter(): Long = when (Prefs.closeAfter) { 1 -> 24 * 60 * MINUTE; 2 -> 7 * 24 * 60 * MINUTE; 3 -> 30L * 24 * 60 * MINUTE; else -> Long.MAX_VALUE }
 
     /**
-     * How many pages may stay alive at once before the least recently used go to sleep. Relaxed (the
-     * default) has no proactive cap and leaves reclaiming to Android; Balanced keeps a generous cap;
+     * How many pages may stay alive at once before the least recently used go to sleep. Relaxed has no
+     * proactive cap and leaves reclaiming to Android; Balanced (the default) keeps a generous cap;
      * Aggressive uses the old low cap and drops tabs at the first background memory trim.
      */
     private fun maxAwake(): Int {
@@ -748,9 +748,10 @@ object Browser {
         if (keepActive || !s.isOpen || t.fullscreen || t.mediaRecording || Media.holds(t, false)) return
         s.setActive(false)
         // GeckoView only has two hints: HIGH keeps a session at the front of the keep-alive list, DEFAULT
-        // leaves it to normal background scheduling. Hidden tabs already get DEFAULT; the tab that was in
-        // front needs to drop from HIGH too while Latch is off screen, without unloading it.
-        s.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
+        // leaves it to normal background scheduling. Hidden tabs already get DEFAULT. Relaxed keeps the
+        // tab that was in front at HIGH so it stays ready, at the cost of a little more background memory;
+        // Balanced and Aggressive drop it to DEFAULT too while Latch is off screen, without unloading it.
+        if (Prefs.tabMemoryPolicy != 0) s.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
         dimmed = s
     }
 
