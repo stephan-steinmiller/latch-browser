@@ -41,7 +41,7 @@ interface Host {
     fun setFullscreen(on: Boolean)
     fun lockOrientation(orientation: Int?)
     fun share(text: String?, url: String?)
-    fun snack(message: String, action: String? = null, onAction: (() -> Unit)? = null)
+    fun snack(message: String, action: String? = null, onAction: (() -> Unit)? = null, onDismiss: (() -> Unit)? = null)
     /** Hands a PDF of the page to Android's print dialog; [done] says whether it was printed. */
     fun printPdf(pdf: java.io.InputStream, title: String, done: (Boolean) -> Unit)
     /** Fingerprint, face or screen lock; true straight away when the phone has no screen lock. */
@@ -349,7 +349,11 @@ object Browser {
         if (id == "default" || Prefs.profiles.none { it.id == id }) return
         val wasActive = Prefs.activeProfileId == id
         tabs.filter { it.profileId == id }.toList().forEach { close(it, undoable = false, wake = false) }
-        closed.removeAll { c -> (c.profileId == id).also { if (it) SessionStore.deleteState(c.id) } }
+        closed.filter { it.profileId == id }.forEach {
+            SessionStore.deleteState(it.id)
+            releaseClosedThumb(it)
+        }
+        closed.removeAll { it.profileId == id }
         saveClosed()
         Prefs.removeProfile(id)
         HistoryStore.deleteProfile(id)
@@ -413,23 +417,42 @@ object Browser {
         return sameKind.minByOrNull { kotlin.math.abs(tabs.indexOf(it) - closedIndex) }
     }
 
-    /** Remembers a closed tab so it can be reopened; private tabs and pages that aren't websites aren't kept. */
-    private fun archive(t: Tab): Closed? {
-        SessionStore.dropThumb(t.id)
-        if (t.url.isBlank() || t.url == BLANK) { SessionStore.deleteState(t.id); return null }
+    /**
+     * Remembers a closed tab so it can be reopened; private tabs and pages that aren't websites aren't kept.
+     * With [keepThumb] the preview stays until the Undo toast is gone, so undoing brings the old thumbnail back.
+     */
+    private fun archive(t: Tab, keepThumb: Boolean = false): Closed? {
+        if (t.url.isBlank() || t.url == BLANK) {
+            SessionStore.dropThumb(t.id)
+            SessionStore.deleteState(t.id)
+            return null
+        }
+        if (!keepThumb) SessionStore.dropThumb(t.id)
         val c = Closed(t.id, t.url, t.title, t.desktop, System.currentTimeMillis(), t.private, t.state, t.profileId)
         if (t.private || !t.url.startsWith("http")) { SessionStore.deleteState(t.id); return c }
         if (!Prefs.forget && t.stateDirty) t.state?.let { SessionStore.writeState(t.id, it.toString()) }
         closed.add(0, c)
-        while (closed.size > CLOSED_MAX) SessionStore.deleteState(closed.removeAt(closed.lastIndex).id)
+        while (closed.size > CLOSED_MAX) {
+            val old = closed.removeAt(closed.lastIndex)
+            SessionStore.deleteState(old.id)
+            SessionStore.dropThumb(old.id)
+        }
         saveClosed()
         return c
+    }
+
+    /** Drops the preview kept for a closed tab once its Undo toast is gone, unless that tab is open again. */
+    fun releaseClosedThumb(c: Closed) {
+        if (tabs.none { it.id == c.id }) SessionStore.dropThumb(c.id)
     }
 
     /** Brings a closed tab back where it was, with its history. */
     fun reopen(c: Closed, at: Int = tabs.size, select: Boolean = true, wake: Boolean = true): Tab {
         if (closed.remove(c)) saveClosed()
-        val t = Tab(nextId++, c.private, c.url, initialTitle = c.title, profileId = c.profileId)
+        // Reuse the closed tab's id when it is free, so any preview kept for Undo comes back with it.
+        val id = if (tabs.none { it.id == c.id }) c.id else nextId++
+        if (id >= nextId) nextId = id + 1
+        val t = Tab(id, c.private, c.url, initialTitle = c.title, profileId = c.profileId)
         t.desktop = c.desktop
         t.state = c.state ?: if (!c.private) parseState(SessionStore.readState(c.id)) else null
         t.stateDirty = t.state != null
@@ -443,7 +466,10 @@ object Browser {
     fun reopenLast() { closed.firstOrNull { it.profileId == Prefs.activeProfileId }?.let { reopen(it) } }
 
     fun forgetClosed(profileId: String = Prefs.activeProfileId) {
-        closed.filter { it.profileId == profileId }.forEach { SessionStore.deleteState(it.id) }
+        closed.filter { it.profileId == profileId }.forEach {
+            SessionStore.deleteState(it.id)
+            releaseClosedThumb(it)
+        }
         closed.removeAll { it.profileId == profileId }
         saveClosed()
     }
@@ -467,18 +493,25 @@ object Browser {
         tabs.removeAt(idx)
         val title = t.title
         Media.tabClosed(t)
-        val entry = archive(t)
+        val entry = archive(t, keepThumb = undoable)
         t.session?.close(); t.session = null; t.port = null; t.darkReaderPort = null
         if (wasCurrent) select(chooseNextFocus(t, idx), wake)
         save()
-        if (undoable && entry != null) host?.snack("Closed ${title.ifBlank { entry.url }.take(32)}", "Undo") { reopen(entry, idx, wake = wake) }
+        if (undoable && entry != null) {
+            host?.snack(
+                "Closed ${title.ifBlank { entry.url }.take(32)}", "Undo",
+                onAction = { reopen(entry, idx, wake = wake) },
+                onDismiss = { releaseClosedThumb(entry) },
+            )
+            if (host == null) releaseClosedThumb(entry)
+        }
     }
 
     fun closeAll(private: Boolean, undoable: Boolean = true) {
         val gone = tabs.filter { it.private == private && it.profileId == Prefs.activeProfileId }
         val entries = gone.mapNotNull { t ->
             Media.tabClosed(t)
-            val c = archive(t)
+            val c = archive(t, keepThumb = undoable)
             t.session?.close(); t.session = null; t.port = null; t.darkReaderPort = null
             tabs.remove(t)
             c
@@ -486,9 +519,16 @@ object Browser {
         if (current !in tabs) current = null
         viewEpoch++
         save()
-        if (undoable && entries.isNotEmpty()) host?.snack(if (gone.size == 1) "Closed 1 tab" else "Closed ${gone.size} tabs", "Undo") {
-            entries.forEach { reopen(it, select = false) }
-            select(tabs.lastOrNull { it.private == private })
+        if (undoable && entries.isNotEmpty()) {
+            host?.snack(
+                if (gone.size == 1) "Closed 1 tab" else "Closed ${gone.size} tabs", "Undo",
+                onAction = {
+                    entries.forEach { reopen(it, select = false) }
+                    select(tabs.lastOrNull { it.private == private })
+                },
+                onDismiss = { entries.forEach { releaseClosedThumb(it) } },
+            )
+            if (host == null) entries.forEach { releaseClosedThumb(it) }
         }
     }
 

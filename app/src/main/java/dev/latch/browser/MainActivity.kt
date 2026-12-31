@@ -538,8 +538,8 @@ class MainActivity : ComponentActivity(), Host {
         runCatching { startActivity(Intent.createChooser(i, null)) }
     }
 
-    override fun snack(message: String, action: String?, onAction: (() -> Unit)?) {
-        runOnUiThread { snack = Snack(message, action, onAction) }
+    override fun snack(message: String, action: String?, onAction: (() -> Unit)?, onDismiss: (() -> Unit)?) {
+        runOnUiThread { snack = Snack(message, action, onAction, onDismiss) }
     }
 
     override fun verifyUser(title: String, cb: (Boolean) -> Unit) {

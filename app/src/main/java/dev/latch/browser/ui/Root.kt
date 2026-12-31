@@ -233,12 +233,21 @@ fun LatchRoot(activity: MainActivity) {
     LaunchedEffect(MainActivity.snack) {
         val s = MainActivity.snack ?: return@LaunchedEffect
         snackHost.currentSnackbarData?.dismiss()
-        // Material's short duration (4 s) for every note, with or without a button: the long one (10 s) lingers
-        // too much for "Closed tab". Going through SnackbarDuration also applies the system's accessibility
-        // timeout, for people who need longer to reach the button.
-        val res = snackHost.showSnackbar(s.message, s.action, withDismissAction = false, duration = SnackbarDuration.Short)
-        if (res == SnackbarResult.ActionPerformed) s.onAction?.invoke()
-        if (MainActivity.snack?.id == s.id) MainActivity.snack = null
+        var actioned = false
+        try {
+            // Material's short duration (4 s) for every note, with or without a button: the long one (10 s) lingers
+            // too much for "Closed tab". Going through SnackbarDuration also applies the system's accessibility
+            // timeout, for people who need longer to reach the button.
+            val res = snackHost.showSnackbar(s.message, s.action, withDismissAction = false, duration = SnackbarDuration.Short)
+            if (res == SnackbarResult.ActionPerformed) {
+                actioned = true
+                s.onAction?.invoke()
+            }
+        } finally {
+            // Also runs when another snack replaces this one: its Undo is gone, so release retained data.
+            if (!actioned) s.onDismiss?.invoke()
+            if (MainActivity.snack?.id == s.id) MainActivity.snack = null
+        }
     }
     LaunchedEffect(Downloads.active.size) { if (Downloads.active.isNotEmpty()) activity.askNotificationsOnce() }
 

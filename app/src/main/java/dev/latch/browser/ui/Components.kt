@@ -89,7 +89,13 @@ import kotlinx.coroutines.launch
 import org.mozilla.geckoview.GeckoView
 import kotlin.math.roundToInt
 
-data class Snack(val message: String, val action: String?, val onAction: (() -> Unit)?, val id: Long = System.nanoTime())
+data class Snack(
+    val message: String,
+    val action: String?,
+    val onAction: (() -> Unit)?,
+    val onDismiss: (() -> Unit)? = null,
+    val id: Long = System.nanoTime(),
+)
 
 /**
  * Bottom sheet that mirrors Arc's menu sheet: big rounded top corners, no handle, scrim, drag to dismiss,
