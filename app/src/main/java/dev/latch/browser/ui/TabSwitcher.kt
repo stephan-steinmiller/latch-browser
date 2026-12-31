@@ -181,12 +181,16 @@ fun TabSwitcher(
     onSettings: () -> Unit,
     onOpenTab: (Tab, ImageBitmap?, Rect) -> Unit = { t, _, _ -> Browser.select(t, wake = false); onClose() },
     openHero: ImageBitmap? = null,
+    heroTabId: Long? = null,
     heroStartRect: Rect = Rect.Zero,
     onHeroDone: () -> Unit = {},
     interactive: Boolean = false,
     interactiveProgress: () -> Float = { 1f },
 ) {
     val cs = MaterialTheme.colorScheme
+    // The snapshot belongs to the tab it was captured from. If that tab is closed while the entrance
+    // animation is still running, it must never be shown on whichever tab becomes current instead.
+    val resolvedHeroTabId = heroTabId ?: Browser.currentId
     var privateMode by rememberSaveable { mutableStateOf(Browser.current?.private == true) }
     // Shared-element entrance: the page we came from shrinks into the focused card.
     val enter = remember { mutableFloatStateOf(if (openHero != null && !interactive) 0f else 1f) }
@@ -254,7 +258,7 @@ fun TabSwitcher(
             enterHero = null
             entering = false
             enter.floatValue = 1f
-            if (openHero == null || list.isEmpty() || list.none { it.id == Browser.currentId }) {
+            if (openHero == null || list.isEmpty() || list.none { it.id == resolvedHeroTabId }) {
                 heroNeedsTarget = false
                 interactiveSettled = true
                 onHeroDone()
@@ -274,7 +278,7 @@ fun TabSwitcher(
             enter.floatValue = 1f
             return@LaunchedEffect
         }
-        if (list.isEmpty() || list.none { it.id == Browser.currentId }) {
+        if (list.isEmpty() || list.none { it.id == resolvedHeroTabId }) {
             enterHero = null
             entering = false
             heroNeedsTarget = false
@@ -457,8 +461,8 @@ fun TabSwitcher(
                                 onCloseTab = { Browser.close(t, wake = false) },
                                 space = spaceOf(t),
                                 onMoveSpace = if (Prefs.spaces.isEmpty()) null else ({ moveTab = t }),
-                                onCardBounds = if (t.id == Browser.currentId && heroNeedsTarget) ({ focusedCardRect = it }) else null,
-                                heroPreview = if (t.id == Browser.currentId) openHero else null,
+                                onCardBounds = if (t.id == resolvedHeroTabId && heroNeedsTarget) ({ focusedCardRect = it }) else null,
+                                heroPreview = if (t.id == resolvedHeroTabId) openHero else null,
                                 onPullStart = { tt, bmp, from -> beginPull(tt, bmp, from) },
                                 onPullMove = { p -> movePull(p) },
                                 onPullEnd = { open -> endPull(open) },
@@ -636,8 +640,8 @@ fun TabSwitcher(
                                 onCloseTab = { Browser.close(t, wake = false) },
                                 space = spaceOf(t),
                                 onMoveSpace = if (Prefs.spaces.isEmpty()) null else ({ moveTab = t }),
-                                onCardBounds = if (t.id == Browser.currentId && heroNeedsTarget) ({ focusedCardRect = it }) else null,
-                                heroPreview = if (t.id == Browser.currentId) openHero else null,
+                                onCardBounds = if (t.id == resolvedHeroTabId && heroNeedsTarget) ({ focusedCardRect = it }) else null,
+                                heroPreview = if (t.id == resolvedHeroTabId) openHero else null,
                                 onPullStart = { tt, bmp, from -> beginPull(tt, bmp, from) },
                                 onPullMove = { p -> movePull(p) },
                                 onPullEnd = { open -> endPull(open) },

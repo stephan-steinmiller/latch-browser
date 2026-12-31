@@ -132,6 +132,7 @@ fun LatchRoot(activity: MainActivity) {
     var settingsCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var switcher by remember { mutableStateOf(false) }
     var switcherHero by remember { mutableStateOf<ImageBitmap?>(null) }
+    var switcherHeroTabId by remember { mutableStateOf<Long?>(null) }
     val pageRect = remember { mutableStateOf(Rect.Zero) }
     var closeHero by remember { mutableStateOf<CloseHero?>(null) }
     val closeHeroProgress = remember { mutableFloatStateOf(0f) }
@@ -362,6 +363,7 @@ fun LatchRoot(activity: MainActivity) {
         swipeUpStarted = false
         interactiveSwitcher = false
         swipeUpProgress.floatValue = 0f
+        switcherHeroTabId = Browser.currentId
         captureThen({ bitmap ->
             switcherHero = bitmap
             switcher = true
@@ -631,6 +633,7 @@ fun LatchRoot(activity: MainActivity) {
                                 if (swipeUpStarted && !switcher) {
                                     if (bitmap != null) {
                                         switcherHero = bitmap
+                                        switcherHeroTabId = Browser.currentId
                                         interactiveSwitcher = true
                                         switcher = true
                                     } else {
@@ -752,7 +755,9 @@ fun LatchRoot(activity: MainActivity) {
                     switcher = false
                 },
                 openHero = switcherHero,
+                heroTabId = switcherHeroTabId,
                 heroStartRect = pageRect.value,
+                onHeroDone = { switcherHero = null },
                 interactive = interactiveSwitcher,
                 interactiveProgress = { swipeUpProgress.floatValue },
             )
