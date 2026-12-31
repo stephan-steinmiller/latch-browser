@@ -2009,7 +2009,7 @@ private val featured = listOf(
 )
 
 @Composable
-fun ExtensionsScreen(onBack: () -> Unit) {
+fun ExtensionsScreen(onBack: () -> Unit, onOpenBrowser: () -> Unit = onBack) {
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
@@ -2185,7 +2185,7 @@ fun ExtensionsScreen(onBack: () -> Unit) {
                     }
                 }
                 item {
-                    FilledTonalButton(onClick = { Browser.newTab("https://addons.mozilla.org/android/"); onBack() }, modifier = Modifier.padding(top = 16.dp)) {
+                    FilledTonalButton(onClick = { Browser.newTab("https://addons.mozilla.org/android/"); onOpenBrowser() }, modifier = Modifier.padding(top = 16.dp)) {
                         Text("Browse all add-ons".t)
                     }
                 }
@@ -2299,9 +2299,9 @@ fun ExtensionsScreen(onBack: () -> Unit) {
                 Row {
                     // The add-on's own panel: what its toolbar button opens in a desktop browser.
                     dev.latch.browser.browser.AddonActions.buttonOf(ext, Browser.current)?.takeIf { it.action.enabled != false }?.let { b ->
-                        TextButton(onClick = { installedDetails = null; onBack(); b.run() }) { Text("Open".t) }
+                        TextButton(onClick = { installedDetails = null; onOpenBrowser(); b.run() }) { Text("Open".t) }
                     }
-                    if (md.optionsPageUrl != null) TextButton(onClick = { Browser.newTab(md.optionsPageUrl); installedDetails = null; onBack() }) { Text("Options".t) }
+                    if (md.optionsPageUrl != null) TextButton(onClick = { Browser.newTab(md.optionsPageUrl); installedDetails = null; onOpenBrowser() }) { Text("Options".t) }
                     TextButton(onClick = {
                         Engine.uninstallExtension(ext) { Engine.refreshExtensions() }
                         installedDetails = null
