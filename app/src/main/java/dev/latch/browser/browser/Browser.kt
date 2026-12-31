@@ -747,6 +747,10 @@ object Browser {
         val s = t.session ?: return
         if (keepActive || !s.isOpen || t.fullscreen || t.mediaRecording || Media.holds(t, false)) return
         s.setActive(false)
+        // GeckoView only has two hints: HIGH keeps a session at the front of the keep-alive list, DEFAULT
+        // leaves it to normal background scheduling. Hidden tabs already get DEFAULT; the tab that was in
+        // front needs to drop from HIGH too while Latch is off screen, without unloading it.
+        s.setPriorityHint(GeckoSession.PRIORITY_DEFAULT)
         dimmed = s
     }
 
@@ -758,7 +762,13 @@ object Browser {
         main.removeCallbacks(backgroundSleeper)
         // The page in front lost its process while Latch was away: bring it back now.
         current?.let { t -> if (t.session == null) { whenOpen(t, ensureSession(t)); viewEpoch++ } }
-        dimmed?.let { s -> if (s.isOpen && current?.session === s) { s.setActive(true); viewEpoch++ } }
+        dimmed?.let { s ->
+            if (s.isOpen && current?.session === s) {
+                s.setActive(true)
+                s.setPriorityHint(GeckoSession.PRIORITY_HIGH)
+                viewEpoch++
+            }
+        }
         dimmed = null
         main.removeCallbacks(sleeper)
         main.postDelayed(sleeper, MINUTE)
